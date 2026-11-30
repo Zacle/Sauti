@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -88,7 +89,13 @@ public class ReliabilityMonitoringService {
         return incidents.findTop50ByOrderByFirstDetectedAtDesc().stream().map(IncidentView::from).toList();
     }
 
-    @Transactional
+    /**
+     * Called from the alert email listener, which runs after the monitor's transaction has
+     * committed. With the default propagation this joined that finished transaction and the
+     * change was never written, so notifiedAt stayed empty and the same alert was emailed on
+     * every poll. A new transaction makes the record stick.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void markNotificationSent(UUID incidentId, boolean recovery, OffsetDateTime sentAt) {
         incidents.findById(incidentId).ifPresent(incident -> incident.markNotificationSent(recovery, sentAt));
     }
