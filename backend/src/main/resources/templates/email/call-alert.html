@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="supported-color-schemes" content="light">
+    <title th:text="${heading}">Missed call</title>
+</head>
+<body style="margin:0;padding:0;background:#f7f6f3;color:#23221f;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;">
+<div th:replace="~{email/parts :: preheader(${preheader})}"></div>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;background:#f7f6f3;">
+    <tr>
+        <td align="center" style="padding:40px 16px;">
+            <table role="presentation" width="560" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:560px;">
+                <tr><td><div th:replace="~{email/parts :: wordmark}"></div></td></tr>
+                <tr>
+                    <td style="background:#ffffff;border:1px solid #e7e5df;border-radius:10px;padding:32px 32px 28px;">
+                        <div style="margin:0 0 14px;">
+                            <span th:replace="~{email/parts :: status('warning', 'Call back')}"></span>
+                        </div>
+                        <h1 th:replace="~{email/parts :: heading(${heading})}"></h1>
+                        <p th:replace="~{email/parts :: paragraph(${body})}"></p>
+
+                        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:22px 0 0;border-collapse:collapse;">
+                            <tr th:replace="~{email/parts :: row('Caller', ${caller})}"></tr>
+                            <tr th:replace="~{email/parts :: row('Agent', ${agent})}"></tr>
+                            <tr th:replace="~{email/parts :: row('When', ${when})}"></tr>
+                            <tr th:replace="~{email/parts :: row('Workspace', ${workspace})}"></tr>
+                        </table>
+
+                        <table th:replace="~{email/parts :: button(${callUrl}, 'Open the call')}"></table>
+                        <table th:replace="~{email/parts :: note(${note})}"></table>
+                    </td>
+                </tr>
+                <tr><td><div th:replace="~{email/parts :: footer('You can turn these emails off in Settings, under Notifications.')}"></div></td></tr>
+            </table>
+        </td>
+    </tr>
+</table>
+</body>
+</html>

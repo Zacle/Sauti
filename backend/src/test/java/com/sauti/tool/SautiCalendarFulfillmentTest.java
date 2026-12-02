@@ -1197,7 +1197,7 @@ class SautiCalendarFulfillmentTest {
         when(updated.getAppointmentAt()).thenReturn(OffsetDateTime.parse("2026-07-23T14:00:00Z"));
         when(fixture.bookingService.resolveForAgent(any(), any(), eq("SAT-AB12CD34")))
                 .thenReturn(existing);
-        when(fixture.bookingService.reschedule(any(), eq(bookingId), any())).thenReturn(updated);
+        when(fixture.bookingService.rescheduleForCaller(any(), eq(bookingId), any())).thenReturn(updated);
 
         var result = fixture.fulfillment.execute(fixture.call, fixture.tool, new LlmToolCall(
                 "reschedule-booking", "reschedule_booking", Map.of(
@@ -1231,7 +1231,7 @@ class SautiCalendarFulfillmentTest {
         when(cancelled.getBookingReference()).thenReturn("SAT-AB12CD34");
         when(fixture.bookingService.resolveForAgent(any(), any(), eq("SAT-AB12CD34")))
                 .thenReturn(existing);
-        when(fixture.bookingService.cancel(any(), eq(bookingId))).thenReturn(cancelled);
+        when(fixture.bookingService.cancelForCaller(any(), eq(bookingId))).thenReturn(cancelled);
 
         var result = fixture.fulfillment.execute(fixture.call, fixture.tool, new LlmToolCall(
                 "cancel-booking", "cancel_booking", Map.of(
@@ -1267,7 +1267,7 @@ class SautiCalendarFulfillmentTest {
         ));
         when(fixture.bookingService.getForAgent(eq(tenantId), any(), eq(bookingId)))
                 .thenReturn(existing);
-        when(fixture.bookingService.cancel(tenantId, bookingId)).thenReturn(cancelled);
+        when(fixture.bookingService.cancelForCaller(tenantId, bookingId)).thenReturn(cancelled);
 
         var result = fixture.fulfillment.execute(fixture.call, fixture.tool, new LlmToolCall(
                 "cancel-private", "cancel_booking", Map.of(
@@ -1280,7 +1280,7 @@ class SautiCalendarFulfillmentTest {
                 .containsEntry("status", "booking_cancelled")
                 .containsEntry("bookingNumber", "SAT-PRIVATE12345");
         verify(fixture.bookingService).getForAgent(eq(tenantId), any(), eq(bookingId));
-        verify(fixture.bookingService).cancel(tenantId, bookingId);
+        verify(fixture.bookingService).cancelForCaller(tenantId, bookingId);
         verify(fixture.bookingService, never()).resolve(any(), any());
     }
 

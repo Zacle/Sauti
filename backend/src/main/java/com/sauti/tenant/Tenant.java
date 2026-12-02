@@ -81,6 +81,21 @@ public class Tenant extends Auditable {
     @Column(nullable = false)
     private boolean emailBookingNotificationsEnabled = true;
 
+    @Column(nullable = false)
+    private boolean consoleMissedCallAlertsEnabled = true;
+
+    @Column(nullable = false)
+    private boolean emailMissedCallAlertsEnabled = true;
+
+    @Column(nullable = false)
+    private boolean consoleTransferAlertsEnabled = true;
+
+    @Column(nullable = false)
+    private boolean emailTransferAlertsEnabled = true;
+
+    @Column(nullable = false)
+    private boolean consoleAfterHoursAlertsEnabled = true;
+
     protected Tenant() {
     }
 
@@ -198,6 +213,11 @@ public class Tenant extends Auditable {
     public double getDefaultBargeInSensitivity() { return defaultBargeInSensitivity; }
     public boolean isConsoleBookingNotificationsEnabled() { return consoleBookingNotificationsEnabled; }
     public boolean isEmailBookingNotificationsEnabled() { return emailBookingNotificationsEnabled; }
+    public boolean isConsoleMissedCallAlertsEnabled() { return consoleMissedCallAlertsEnabled; }
+    public boolean isEmailMissedCallAlertsEnabled() { return emailMissedCallAlertsEnabled; }
+    public boolean isConsoleTransferAlertsEnabled() { return consoleTransferAlertsEnabled; }
+    public boolean isEmailTransferAlertsEnabled() { return emailTransferAlertsEnabled; }
+    public boolean isConsoleAfterHoursAlertsEnabled() { return consoleAfterHoursAlertsEnabled; }
 
     public void configureCallDefaults(boolean saveTranscript, boolean recordCalls, double bargeInSensitivity) {
         if (bargeInSensitivity < 0 || bargeInSensitivity > 1) {
@@ -212,6 +232,16 @@ public class Tenant extends Auditable {
                                                  boolean emailBookingNotificationsEnabled) {
         this.consoleBookingNotificationsEnabled = consoleBookingNotificationsEnabled;
         this.emailBookingNotificationsEnabled = emailBookingNotificationsEnabled;
+    }
+
+    /** The call alert switches (FR10). Each null leaves that switch as it is. */
+    public void configureCallAlerts(Boolean consoleMissedCalls, Boolean emailMissedCalls, Boolean consoleTransfers,
+                                    Boolean emailTransfers, Boolean consoleAfterHours) {
+        if (consoleMissedCalls != null) this.consoleMissedCallAlertsEnabled = consoleMissedCalls;
+        if (emailMissedCalls != null) this.emailMissedCallAlertsEnabled = emailMissedCalls;
+        if (consoleTransfers != null) this.consoleTransferAlertsEnabled = consoleTransfers;
+        if (emailTransfers != null) this.emailTransferAlertsEnabled = emailTransfers;
+        if (consoleAfterHours != null) this.consoleAfterHoursAlertsEnabled = consoleAfterHours;
     }
 
     public void configureWorkspaceProfile(String businessName, String timezone, int defaultBookingDurationMinutes) {

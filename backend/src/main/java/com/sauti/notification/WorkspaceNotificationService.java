@@ -2,6 +2,8 @@ package com.sauti.notification;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sauti.calendar.BookingRepository;
+import com.sauti.call.Call;
+import com.sauti.call.CallNeedsAttention;
 import com.sauti.notification.WorkspaceNotificationDtos.NotificationListResponse;
 import com.sauti.notification.WorkspaceNotificationDtos.NotificationResponse;
 import com.sauti.tenant.Tenant;
@@ -58,6 +60,83 @@ public class WorkspaceNotificationService {
                 json(payload)
         );
         return repository.save(notification);
+    }
+
+    /** A caller rescheduled or cancelled a booking through the agent. Saved in the caller's transaction. */
+    @Transactional
+    public WorkspaceNotification bookingChangedByCaller(UUID bookingId, boolean cancelled,
+                                                        OffsetDateTime previousAppointmentAt) {
+        var booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new EntityNotFoundException("Booking not found"));
+        var payload = new LinkedHashMap<String, Object>();
+        payload.put("bookingReference", booking.getBookingReference());
+        payload.put("callerName", booking.getCallerName());
+        payload.put("serviceType", booking.getServiceType());
+        payload.put("appointmentAt", booking.getAppointmentAt().toString());
+        payload.put("agentName", booking.getAgent().getName());
+        if (previousAppointmentAt != null) payload.put("previousAppointmentAt", previousAppointmentAt.toString());
+        return repository.save(new WorkspaceNotification(
+                booking.getTenant(),
+                cancelled ? "booking.cancelled" : "booking.rescheduled",
+                cancelled ? "Booking cancelled" : "Booking rescheduled",
+                cancelled
+                        ? booking.getCallerName() + " cancelled " + booking.getServiceType() + " on a call."
+                        : booking.getCallerName() + " moved " + booking.getServiceType() + " to a new time on a call.",
+                "/bookings",
+                "booking",
+                booking.getId(),
+                json(payload)
+        ));
+    }
+
+    /**
+     * A call the business should follow up (FR10): missed, a transfer that didn't connect, or an after-hours
+     * call. Saved in the caller's transaction.
+     */
+    @Transactional
+    public WorkspaceNotification callNeedsAttention(Call call, String kind, String reason) {
+        var number = call.getCallerNumber() == null || call.getCallerNumber().isBlank() ? null : call.getCallerNumber();
+        var who = number == null ? "A caller" : number;
+        var agent = call.getAgent().getName();
+        String title;
+        String message;
+        switch (kind) {
+            case CallNeedsAttention.MISSED -> {
+                title = number == null ? "Missed call" : "Missed call from " + number;
+                message = switch (reason == null ? "" : reason) {
+                    case "billing_blocked" -> "Sauti couldn't answer because calls are paused on your plan. "
+                            + "Call them back, and check Billing to turn calls back on.";
+                    case "calling_not_allowed" -> "Sauti couldn't answer because live calls aren't switched on "
+                            + "for this workspace yet. Call them back.";
+                    case "agent_unavailable" -> agent + " couldn't start, so nobody answered. Call them back.";
+                    default -> agent + " couldn't answer in time, so nobody answered. Call them back.";
+                };
+            }
+            case CallNeedsAttention.TRANSFER_FAILED -> {
+                title = "Transfer didn't connect";
+                var why = switch (reason == null ? "" : reason) {
+                    case "busy" -> "the line was busy";
+                    case "no_answer" -> "nobody answered";
+                    case "canceled" -> "the transfer ended before anyone answered";
+                    default -> "the call couldn't be put through";
+                };
+                message = who + " asked " + agent + " for a person, but " + why + ". Call them back.";
+            }
+            case CallNeedsAttention.AFTER_HOURS -> {
+                title = number == null ? "After-hours call" : "After-hours call from " + number;
+                message = "take_message".equals(reason)
+                        ? agent + " took a message. Open the call to read it."
+                        : agent + " played your closed message.";
+            }
+            default -> throw new IllegalArgumentException("Unknown call alert kind: " + kind);
+        }
+        var payload = new LinkedHashMap<String, Object>();
+        payload.put("callId", call.getId().toString());
+        payload.put("agentName", agent);
+        if (number != null) payload.put("callerNumber", number);
+        if (reason != null) payload.put("reason", reason);
+        return repository.save(new WorkspaceNotification(call.getTenant(), "call." + kind, title, shorten(message, 1000),
+                "/calls?call=" + call.getId(), "call", call.getId(), json(payload)));
     }
 
     /**

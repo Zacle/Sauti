@@ -95,6 +95,9 @@ public class TenantSettingsService {
         var tenant = get(tenantId);
         tenant.configureNotificationPreferences(
                 request.consoleBookingNotificationsEnabled(), request.emailBookingNotificationsEnabled());
+        tenant.configureCallAlerts(request.consoleMissedCallAlertsEnabled(), request.emailMissedCallAlertsEnabled(),
+                request.consoleTransferAlertsEnabled(), request.emailTransferAlertsEnabled(),
+                request.consoleAfterHoursAlertsEnabled());
         return WorkspaceNotificationPreferencesResponse.from(tenant);
     }
 

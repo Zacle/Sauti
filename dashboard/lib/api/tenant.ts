@@ -23,6 +23,14 @@ export type WorkspaceCallDefaults = {
 export type WorkspaceNotificationPreferences = {
   consoleBookingNotificationsEnabled: boolean;
   emailBookingNotificationsEnabled: boolean;
+  /** Calls that need a person (FR10). Missed calls and failed transfers can also be emailed. */
+  consoleMissedCallAlertsEnabled: boolean;
+  emailMissedCallAlertsEnabled: boolean;
+  consoleTransferAlertsEnabled: boolean;
+  emailTransferAlertsEnabled: boolean;
+  consoleAfterHoursAlertsEnabled: boolean;
+  /** Where call alert emails go: the workspace owner's email. Read only. */
+  alertEmail?: string | null;
 };
 
 export function loadWorkspaceProfile() {
@@ -51,7 +59,7 @@ export function loadWorkspaceNotificationPreferences() {
   return apiRequest<WorkspaceNotificationPreferences>("/tenant/notification-preferences");
 }
 
-export function saveWorkspaceNotificationPreferences(request: WorkspaceNotificationPreferences) {
+export function saveWorkspaceNotificationPreferences(request: Omit<WorkspaceNotificationPreferences, "alertEmail">) {
   return apiRequest<WorkspaceNotificationPreferences>("/tenant/notification-preferences", {
     method: "PUT",
     body: JSON.stringify(request),

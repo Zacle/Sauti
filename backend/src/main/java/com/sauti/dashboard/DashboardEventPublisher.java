@@ -60,6 +60,11 @@ public class DashboardEventPublisher {
         )));
     }
 
+    /** A new bell notification was saved; the console fetches its list again. */
+    public void notificationCreated(java.util.UUID tenantId) {
+        publish(DashboardEvent.of("notification.created", tenantId, Map.of()));
+    }
+
     /**
      * Something in a WhatsApp conversation changed (a message, its status, or the conversation itself).
      * Only ids are sent: the console then asks the inbox API for what changed, with its usual checks.
