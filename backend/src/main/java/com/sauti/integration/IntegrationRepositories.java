@@ -30,7 +30,9 @@ interface PostCallJobRepository extends JpaRepository<PostCallJob, UUID> {
 }
 
 interface IntegrationDeliveryRepository extends JpaRepository<IntegrationDelivery, UUID> {
-    List<IntegrationDelivery> findAllByTenantIdOrderByCreatedAtDesc(UUID tenantId);
+    List<IntegrationDelivery> findTop50ByTenantIdOrderByCreatedAtDesc(UUID tenantId);
+    List<IntegrationDelivery> findAllByTenantIdAndCallIdOrderByCreatedAtAsc(UUID tenantId, UUID callId);
+    Optional<IntegrationDelivery> findByIdAndTenantId(UUID id, UUID tenantId);
     Optional<IntegrationDelivery> findFirstByAgentIntegrationIdOrderByCreatedAtDesc(UUID bindingId);
     boolean existsByAgentIntegrationIdAndCallId(UUID bindingId, UUID callId);
     List<IntegrationDelivery> findTop20ByStatusInAndNextAttemptAtLessThanEqualOrderByCreatedAt(
@@ -38,6 +40,12 @@ interface IntegrationDeliveryRepository extends JpaRepository<IntegrationDeliver
     List<IntegrationDelivery> findAllByCreatedAtGreaterThanEqual(OffsetDateTime from);
     long countByStatus(String status);
     Optional<IntegrationDelivery> findFirstByStatusInOrderByCreatedAtAsc(List<String> statuses);
+}
+
+interface IntegrationFailureAlertRepository extends JpaRepository<IntegrationFailureAlert, UUID> {
+    boolean existsByTenantIdAndProviderAndAlertDay(UUID tenantId, String provider, java.time.LocalDate alertDay);
+    List<IntegrationFailureAlert> findTop20ByStatusInAndNextAttemptAtLessThanEqualOrderByCreatedAt(
+            List<String> statuses, OffsetDateTime now);
 }
 
 interface MpesaPaymentRequestRepository extends JpaRepository<MpesaPaymentRequest, UUID> {

@@ -4,7 +4,7 @@ import styles from "./NotificationMenu.module.css";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { formatDistanceToNow } from "date-fns";
-import { Bell, CalendarCheck2, CalendarClock, Check, CheckCheck, Gauge, LoaderCircle, X } from "lucide-react";
+import { Bell, CalendarCheck2, CalendarClock, Check, CheckCheck, Gauge, LoaderCircle, Unplug, X } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { createDashboardSocketTicket, listNotifications, markAllNotificationsRead, markNotificationRead } from "@/lib/api/notifications";
 import type { WorkspaceNotification } from "@/types/api";
@@ -147,7 +147,9 @@ export function NotificationMenu() {
 function NotificationRow({ notification, onRead, onClose }: { notification: WorkspaceNotification; onRead: (notification: WorkspaceNotification) => Promise<void>; onClose: () => void }) {
   const unread = !notification.readAt;
   const billing = notification.type.startsWith("billing.");
-  const actionRequired = notification.type === "booking.follow_up_required"
+  const integration = notification.type.startsWith("integration.");
+  const actionRequired = integration
+    || notification.type === "booking.follow_up_required"
     || notification.type === "booking.calendar_sync_failed"
     || notification.type === "billing.minutes_used_up"
     || notification.type === "billing.messages_used_up";
@@ -159,7 +161,7 @@ function NotificationRow({ notification, onRead, onClose }: { notification: Work
       href={notification.href}
       onClick={() => { void onRead(notification); onClose(); }}
     >
-      <span className={`${styles.icon} ${actionRequired ? styles.warning : ""}`}>{billing ? <Gauge size={18} /> : actionRequired ? <CalendarClock size={18} /> : <CalendarCheck2 size={18} />}</span>
+      <span className={`${styles.icon} ${actionRequired ? styles.warning : ""}`}>{billing ? <Gauge size={18} /> : integration ? <Unplug size={18} /> : actionRequired ? <CalendarClock size={18} /> : <CalendarCheck2 size={18} />}</span>
       <span className={styles.copy}>
         <span><strong>{notification.title}</strong>{unread && <i aria-label="Unread" />}</span>
         <small>{notification.message}</small>

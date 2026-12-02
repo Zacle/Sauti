@@ -45,6 +45,8 @@ public class PostCallIntegrationService {
     static final java.time.Duration RECORD_WAIT_LIMIT = java.time.Duration.ofMinutes(12);
     private static final List<String> POST_CALL_PROVIDERS = List.of(
             "custom_webhook", "email", "slack", "google_sheets", "hubspot", "salesforce");
+    /** Browser test calls still notify (email, Slack, webhook marked as a test) but leave these records alone. */
+    static final List<String> TEST_CALL_SKIPPED_PROVIDERS = List.of("hubspot", "salesforce", "google_sheets");
     private static final DateTimeFormatter EMAIL_TIME = DateTimeFormatter.ofPattern(
             "d MMM uuuu 'at' h:mm a '·' VV '(UTC'xxx')'",
             Locale.ENGLISH
@@ -68,6 +70,7 @@ public class PostCallIntegrationService {
     private final WebhookDeliveryService tenantWebhooks;
     private final CommunicationUsageMeteringService usageMetering;
     private final com.sauti.billing.BillingAccessPolicy billingAccess;
+    private final IntegrationFailureAlertService failureAlerts;
     private final HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final TransactionTemplate transactions;
     private final String emailFrom;
@@ -93,6 +96,7 @@ public class PostCallIntegrationService {
                                       WebhookDeliveryService tenantWebhooks,
                                       CommunicationUsageMeteringService usageMetering,
                                       com.sauti.billing.BillingAccessPolicy billingAccess,
+                                      IntegrationFailureAlertService failureAlerts,
                                       PlatformTransactionManager transactionManager,
                                       @Value("${sauti.email.from}") String emailFrom,
                                       @Value("${sauti.whatsapp.graph-api-base-url:https://graph.facebook.com/v23.0}") String graphApiBaseUrl,
@@ -116,6 +120,7 @@ public class PostCallIntegrationService {
         this.tenantWebhooks = tenantWebhooks;
         this.usageMetering = usageMetering;
         this.billingAccess = billingAccess;
+        this.failureAlerts = failureAlerts;
         this.transactions = new TransactionTemplate(transactionManager);
         this.emailFrom = emailFrom;
         this.graphApiBaseUrl = graphApiBaseUrl.replaceFirst("/+$", "");
@@ -187,9 +192,14 @@ public class PostCallIntegrationService {
     private void deliverIsolated(UUID deliveryId) {
         Integer responseCode = null;
         String failure = null;
+        boolean permanent = false;
         try {
             transactions.executeWithoutResult(status ->
                     deliveries.findById(deliveryId).ifPresent(this::deliver));
+        } catch (PermanentDeliveryFailure exception) {
+            responseCode = exception.statusCode();
+            failure = exception.getMessage();
+            permanent = true;
         } catch (ProviderException exception) {
             responseCode = exception.statusCode;
             failure = exception.getMessage();
@@ -197,19 +207,32 @@ public class PostCallIntegrationService {
             failure = safeMessage(exception);
         }
         if (failure == null) return;
-        LOGGER.warn("Integration delivery {} failed: {}", deliveryId, failure);
+        LOGGER.warn("Integration delivery {} failed{}: {}", deliveryId, permanent ? " (not retrying)" : "", failure);
         var statusCode = responseCode;
         var message = failure;
-        transactions.executeWithoutResult(status ->
-                deliveries.findById(deliveryId).ifPresent(delivery -> delivery.retry(statusCode, message)));
+        var stop = permanent;
+        var stopped = transactions.execute(status -> deliveries.findById(deliveryId).map(delivery -> {
+            if (stop) delivery.failedPermanently(statusCode, message);
+            else delivery.retry(statusCode, message);
+            return "failed".equals(delivery.getStatus());
+        }).orElse(false));
+        if (Boolean.TRUE.equals(stopped)) {
+            try {
+                failureAlerts.deliveryFailed(deliveryId);
+            } catch (RuntimeException exception) {
+                LOGGER.warn("Could not raise the failure alert for delivery {}: {}", deliveryId, safeMessage(exception));
+            }
+        }
     }
 
     private void deliver(IntegrationDelivery delivery) {
         try {
             var call = calls.findById(delivery.getCallId()).orElseThrow();
-            var binding = bindings.findById(delivery.getAgentIntegrationId()).orElseThrow();
+            var binding = bindings.findById(delivery.getAgentIntegrationId()).orElseThrow(() ->
+                    new PermanentDeliveryFailure("This integration was removed from the agent"));
             var connection = binding.getConnectionId() == null ? null
-                    : connections.findById(binding.getConnectionId()).orElseThrow();
+                    : connections.findById(binding.getConnectionId()).orElseThrow(() ->
+                            new PermanentDeliveryFailure("This integration was disconnected. Reconnect it, then retry."));
             if ("whatsapp".equals(delivery.getProvider())) {
                 var held = billingAccess.automatedMessagesBlockedReason(call.getTenant().getId());
                 if (held != null) {
@@ -217,14 +240,17 @@ public class PostCallIntegrationService {
                     return;
                 }
             }
-            var payload = payload(call, "test".equals(call.getDirection()));
+            if (isTest(call) && TEST_CALL_SKIPPED_PROVIDERS.contains(delivery.getProvider())) {
+                // The workspace's decision: browser test calls never write to real CRM records or sheets.
+                delivery.skipped("Test call: not written to " + providerLabel(delivery.getProvider()));
+                return;
+            }
+            var payload = payload(call, isTest(call));
             int responseCode = switch (delivery.getProvider()) {
                 case "email" -> sendEmail(call, map(binding.getConfiguration()));
                 case "slack" -> post(String.valueOf(integrationService.credentials(connection).get("webhookUrl")),
                         slackPayload(call), Map.of());
-                case "custom_webhook" -> post(String.valueOf(map(connection.getConfiguration()).get("webhookUrl")),
-                        payload, Map.of("X-Sauti-Event", "call.analysed",
-                                "X-Sauti-Delivery", delivery.getId().toString()));
+                case "custom_webhook" -> sendWebhook(delivery, connection, payload);
                 case "whatsapp" -> sendWhatsApp(call, connection);
                 case "google_sheets" -> appendSheet(call, binding, connection);
                 case "hubspot" -> syncHubSpot(call, connection);
@@ -259,7 +285,7 @@ public class PostCallIntegrationService {
         context.setVariable("sentiment", displayValue(call.getSentiment(), "Not classified"));
         context.setVariable("startedAt", callTime(call));
         context.setVariable("duration", duration(call.getDurationSeconds()));
-        context.setVariable("callUrl", dashboardBaseUrl + "/calls?callId=" + call.getId());
+        context.setVariable("callUrl", dashboardBaseUrl + "/calls?call=" + call.getId());
         context.setVariable("hasRecording", call.getRecordingUrl() != null && !call.getRecordingUrl().isBlank());
         context.setVariable("recordingUrl", value(call.getRecordingUrl()));
         var html = templateEngine.process("email/call-summary", context);
@@ -333,13 +359,17 @@ public class PostCallIntegrationService {
         var headers = Map.of("Authorization", "Bearer " + token);
         var name = callerName(call);
         var nameParts = splitName(name);
-        var search = requestJson("POST", "https://api.hubapi.com/crm/v3/objects/contacts/search", Map.of(
+        var phone = knownCallerPhone(call);
+        // Without a number there is nothing to match on: a new contact is created rather than one
+        // matched (or saved) on a placeholder.
+        var contactId = phone.isBlank() ? "" : requestJson("POST",
+                "https://api.hubapi.com/crm/v3/objects/contacts/search", Map.of(
                 "filterGroups", List.of(Map.of("filters", List.of(Map.of(
-                        "propertyName", "phone", "operator", "EQ", "value", callerPhone(call))))),
-                "properties", List.of("phone", "firstname", "lastname"), "limit", 1), headers);
-        var contactId = search.body().path("results").path(0).path("id").asText("");
+                        "propertyName", "phone", "operator", "EQ", "value", phone)))),
+                "properties", List.of("phone", "firstname", "lastname"), "limit", 1), headers)
+                .body().path("results").path(0).path("id").asText("");
         var properties = new LinkedHashMap<String, Object>();
-        properties.put("phone", callerPhone(call));
+        if (!phone.isBlank()) properties.put("phone", phone);
         properties.put("firstname", nameParts[0]);
         properties.put("lastname", nameParts[1]);
         if (contactId.isBlank()) {
@@ -368,15 +398,21 @@ public class PostCallIntegrationService {
         var token = oauth.accessToken(call.getTenant().getId(), call.getAgent().getId(), "salesforce");
         var instanceUrl = required(credentials, "instanceUrl").replaceFirst("/+$", "");
         var headers = Map.of("Authorization", "Bearer " + token);
-        var phone = callerPhone(call).replace("'", "\\'");
-        var queryUrl = instanceUrl + "/services/data/v61.0/query?q=" + urlPart(
-                "SELECT Id FROM Contact WHERE Phone = '" + phone + "' LIMIT 1");
-        var contactId = requestJson("GET", queryUrl, null, headers)
-                .body().path("records").path(0).path("Id").asText("");
+        var phone = knownCallerPhone(call);
+        var contactId = "";
+        if (!phone.isBlank()) {
+            var queryUrl = instanceUrl + "/services/data/v61.0/query?q=" + urlPart(
+                    "SELECT Id FROM Contact WHERE Phone = '" + phone.replace("\\", "\\\\").replace("'", "\\'")
+                            + "' LIMIT 1");
+            contactId = requestJson("GET", queryUrl, null, headers)
+                    .body().path("records").path(0).path("Id").asText("");
+        }
         var nameParts = splitName(callerName(call));
-        var contactBody = Map.of(
-                "FirstName", nameParts[0], "LastName", nameParts[1],
-                "Phone", callerPhone(call), "Description", value(call.getCallSummary()));
+        var contactBody = new LinkedHashMap<String, Object>();
+        contactBody.put("FirstName", nameParts[0]);
+        contactBody.put("LastName", nameParts[1]);
+        if (!phone.isBlank()) contactBody.put("Phone", phone);
+        contactBody.put("Description", value(call.getCallSummary()));
         var contactRequest = contactId.isBlank()
                 ? Map.of("method", "POST", "url", "/services/data/v61.0/sobjects/Contact",
                         "referenceId", "contact", "body", contactBody)
@@ -390,9 +426,38 @@ public class PostCallIntegrationService {
                         "Description", crmNote(call), "Status", "Completed", "Priority", "Normal",
                         "ActivityDate", LocalDate.now().toString()));
         var composite = List.of(contactRequest, taskRequest);
-        return post(instanceUrl + "/services/data/v61.0/composite", Map.of(
-                "allOrNone", false, "compositeRequest", composite),
-                Map.of("Authorization", "Bearer " + token));
+        // allOrNone: a contact saved without its call note would make a retry add a second contact
+        // update and leave the note missing; all-or-nothing keeps a retry clean.
+        var response = requestJson("POST", instanceUrl + "/services/data/v61.0/composite", Map.of(
+                "allOrNone", true, "compositeRequest", composite), headers);
+        requireCompositeSuccess(response.body());
+        return response.statusCode();
+    }
+
+    /**
+     * Salesforce answers a composite request with 200 even when a step inside it failed; each step
+     * reports its own status. A failed step is a failed delivery, not a delivered one.
+     */
+    static void requireCompositeSuccess(com.fasterxml.jackson.databind.JsonNode body) {
+        com.fasterxml.jackson.databind.JsonNode failed = null;
+        for (var step : body.path("compositeResponse")) {
+            if (step.path("httpStatusCode").asInt(0) / 100 == 2) continue;
+            // A step rolled back only because another one failed says PROCESSING_HALTED; the other
+            // step carries the real reason, so prefer it.
+            var halted = "PROCESSING_HALTED".equals(step.path("body").path(0).path("errorCode").asText(""));
+            if (failed == null || !halted) failed = step;
+            if (!halted) break;
+        }
+        if (failed == null) return;
+        var status = failed.path("httpStatusCode").asInt(0);
+        var error = failed.path("body").path(0);
+        var detail = error.path("message").asText(error.path("errorCode").asText(""));
+        var message = "Salesforce rejected the "
+                + ("contact".equals(failed.path("referenceId").asText()) ? "contact" : "call note")
+                + " (HTTP " + status + ")" + (detail.isBlank() ? "" : ": " + detail);
+        throw PermanentDeliveryFailure.isPermanentStatus(status)
+                ? new PermanentDeliveryFailure(status, message)
+                : new ProviderException(status, message);
     }
 
     private JsonResponse requestJson(String method, String url, Map<String, ?> payload, Map<String, String> headers) {
@@ -409,12 +474,12 @@ public class PostCallIntegrationService {
             }
             var response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() / 100 != 2) {
-                throw new ProviderException(response.statusCode(),
+                throw providerFailure(response.statusCode(),
                         "Provider returned HTTP " + response.statusCode() + ": " + trimProviderError(response.body()));
             }
             return new JsonResponse(response.statusCode(),
                     response.body().isBlank() ? objectMapper.createObjectNode() : objectMapper.readTree(response.body()));
-        } catch (ProviderException exception) {
+        } catch (ProviderException | PermanentDeliveryFailure exception) {
             throw exception;
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
@@ -424,19 +489,50 @@ public class PostCallIntegrationService {
         }
     }
 
+    /**
+     * The analysed call, sent to the workspace's own endpoint with the authentication it chose. The
+     * signature is computed over the exact bytes sent, so the receiver can verify the body as it arrives.
+     */
+    private int sendWebhook(IntegrationDelivery delivery, IntegrationConnection connection, Map<String, Object> payload) {
+        var configuration = map(connection.getConfiguration());
+        var url = String.valueOf(configuration.getOrDefault("webhookUrl", "")).trim();
+        if (url.isBlank()) throw new PermanentDeliveryFailure("The webhook URL is missing. Add it in Integrations.");
+        byte[] body;
+        try {
+            body = objectMapper.writeValueAsBytes(payload);
+        } catch (Exception exception) {
+            throw new IllegalStateException("Could not build the webhook body", exception);
+        }
+        var headers = new LinkedHashMap<String, String>();
+        headers.put("X-Sauti-Event", "call.analysed");
+        headers.put("X-Sauti-Delivery", delivery.getId().toString());
+        headers.putAll(CustomWebhookAuth.headers(configuration, integrationService.credentials(connection), body));
+        return postBytes(url, body, headers);
+    }
+
     private int post(String url, Map<String, ?> payload, Map<String, String> headers) {
+        byte[] body;
+        try {
+            body = objectMapper.writeValueAsBytes(payload);
+        } catch (Exception exception) {
+            throw new IllegalStateException("Could not build the request body", exception);
+        }
+        return postBytes(url, body, headers);
+    }
+
+    private int postBytes(String url, byte[] body, Map<String, String> headers) {
         try {
             destinationValidator.validateHttpsPublicUrl(url);
             var builder = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(20))
                     .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(objectMapper.writeValueAsBytes(payload)));
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(body));
             headers.forEach(builder::header);
             var response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.discarding());
             if (response.statusCode() / 100 != 2) {
-                throw new ProviderException(response.statusCode(), "Provider returned HTTP " + response.statusCode());
+                throw providerFailure(response.statusCode(), "Provider returned HTTP " + response.statusCode());
             }
             return response.statusCode();
-        } catch (ProviderException exception) {
+        } catch (ProviderException | PermanentDeliveryFailure exception) {
             throw exception;
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
@@ -474,7 +570,7 @@ public class PostCallIntegrationService {
     }
 
     private Map<String, Object> slackPayload(Call call) {
-        var callUrl = dashboardBaseUrl + "/calls?callId=" + call.getId();
+        var callUrl = dashboardBaseUrl + "/calls?call=" + call.getId();
         var actions = new java.util.ArrayList<Map<String, Object>>();
         actions.add(Map.of("type", "button", "text", Map.of("type", "plain_text", "text", "View transcript"),
                 "url", callUrl, "action_id", "view_call"));
@@ -505,6 +601,12 @@ public class PostCallIntegrationService {
         return collected == null || collected.isBlank() ? value(call.getCallerNumber()) : collected;
     }
 
+    /** The caller's number, or blank when none is known (never the "—" display placeholder). */
+    private String knownCallerPhone(Call call) {
+        var phone = callerPhone(call);
+        return phone == null || phone.isBlank() || "—".equals(phone) ? "" : phone.trim();
+    }
+
     private String[] splitName(String name) {
         var normalized = name == null ? "" : name.trim();
         if (normalized.isBlank()) return new String[]{"Sauti", "Caller"};
@@ -520,10 +622,16 @@ public class PostCallIntegrationService {
                 Outcome: %s
                 Sentiment: %s
                 Collected details: %s
-                Transcript: %s/calls?callId=%s
+                Transcript: %s/calls?call=%s
                 Recording: %s
                 """.formatted(value(call.getCallSummary()), value(call.getOutcome()), value(call.getSentiment()),
                 intakeNotes.notes(call, ""), dashboardBaseUrl, call.getId(), value(call.getRecordingUrl()));
+    }
+
+    private static RuntimeException providerFailure(int statusCode, String message) {
+        return PermanentDeliveryFailure.isPermanentStatus(statusCode)
+                ? new PermanentDeliveryFailure(statusCode, message)
+                : new ProviderException(statusCode, message);
     }
 
     private String trimProviderError(String body) {
@@ -557,16 +665,24 @@ public class PostCallIntegrationService {
             case "recordingUrl" -> value(call.getRecordingUrl());
             case "endedAt" -> value(call.getEndedAt());
             case "startedAt" -> value(call.getStartedAt());
-            default -> throw new IllegalArgumentException("Unsupported Google Sheets append column: " + column);
+            default -> throw new PermanentDeliveryFailure("Unsupported Google Sheets append column: " + column);
         };
     }
     private static String required(Map<String, Object> values, String key) {
         var value = values.get(key);
-        if (value == null || String.valueOf(value).isBlank()) throw new IllegalStateException(key + " is required");
+        if (value == null || String.valueOf(value).isBlank()) throw new PermanentDeliveryFailure(key + " is required");
         return String.valueOf(value);
     }
     private static String urlPart(String value) {
         return java.net.URLEncoder.encode(value, java.nio.charset.StandardCharsets.UTF_8).replace("+", "%20");
+    }
+    private static String providerLabel(String provider) {
+        return switch (provider) {
+            case "hubspot" -> "HubSpot";
+            case "salesforce" -> "Salesforce";
+            case "google_sheets" -> "Google Sheets";
+            default -> provider;
+        };
     }
     private static boolean isTest(Call call) { return "test".equals(call.getDirection()); }
     private String callTime(Call call) {

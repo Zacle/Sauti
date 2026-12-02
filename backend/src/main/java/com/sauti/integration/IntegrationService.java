@@ -262,8 +262,27 @@ public class IntegrationService {
 
     @Transactional(readOnly = true)
     public List<DeliveryResponse> listDeliveries(UUID tenantId) {
-        return deliveries.findAllByTenantIdOrderByCreatedAtDesc(tenantId).stream()
+        return deliveries.findTop50ByTenantIdOrderByCreatedAtDesc(tenantId).stream()
                 .map(DeliveryResponse::from).toList();
+    }
+
+    /** Every after-call delivery for one call, oldest first; shown on the call's own page. */
+    @Transactional(readOnly = true)
+    public List<DeliveryResponse> listDeliveriesForCall(UUID tenantId, UUID callId) {
+        return deliveries.findAllByTenantIdAndCallIdOrderByCreatedAtAsc(tenantId, callId).stream()
+                .map(DeliveryResponse::from).toList();
+    }
+
+    /** Sends a failed post-call delivery again with a fresh set of attempts, once its cause is fixed. */
+    @Transactional
+    public DeliveryResponse retryDelivery(UUID tenantId, UUID deliveryId) {
+        var delivery = deliveries.findByIdAndTenantId(deliveryId, tenantId)
+                .orElseThrow(() -> new EntityNotFoundException("Delivery not found"));
+        if (!"failed".equals(delivery.getStatus())) {
+            throw new IllegalArgumentException("Only a failed delivery can be sent again");
+        }
+        delivery.requeue();
+        return DeliveryResponse.from(deliveries.save(delivery));
     }
 
     @Transactional
@@ -554,11 +573,15 @@ public class IntegrationService {
                                   DeliveryResponse lastDelivery) {}
     public record DeliveryResponse(UUID id, UUID callId, String provider, String status, int attempts,
                                    Integer responseCode, String lastError, OffsetDateTime deliveredAt,
-                                   OffsetDateTime createdAt) {
+                                   OffsetDateTime createdAt, int maxAttempts, OffsetDateTime nextAttemptAt,
+                                   OffsetDateTime updatedAt) {
         static DeliveryResponse from(IntegrationDelivery delivery) {
+            var waiting = "pending".equals(delivery.getStatus()) || "retrying".equals(delivery.getStatus());
             return new DeliveryResponse(delivery.getId(), delivery.getCallId(), delivery.getProvider(),
                     delivery.getStatus(), delivery.getAttempts(), delivery.getResponseCode(),
-                    delivery.getLastError(), delivery.getDeliveredAt(), delivery.getCreatedAt());
+                    delivery.getLastError(), delivery.getDeliveredAt(), delivery.getCreatedAt(),
+                    IntegrationDelivery.MAX_ATTEMPTS, waiting ? delivery.getNextAttemptAt() : null,
+                    delivery.getUpdatedAt());
         }
     }
     public record RuntimeConfiguration(UUID connectionId, Map<String, Object> configuration,

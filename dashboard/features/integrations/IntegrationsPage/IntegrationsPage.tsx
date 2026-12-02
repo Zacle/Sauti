@@ -42,6 +42,8 @@ import { Badge, Card, EmptyState, Skeleton, Switch, Tabs, TabsCount, TabsList, T
 import { PageHeader } from "@/components/ui/console";
 import { Select } from "@/components/ui/select";
 import { IntegrationLogo } from "@/features/integrations/presentation/IntegrationLogo";
+import { RecentDeliveries } from "@/features/integrations/presentation/RecentDeliveries";
+import { describeDelivery, type DeliveryTone } from "@/features/integrations/domain/delivery-status";
 import { cn } from "@/lib/utils";
 import { readSession } from "@/lib/session";
 
@@ -395,6 +397,8 @@ export function IntegrationsPage() {
         </div>
       )}
 
+      {!loading ? <RecentDeliveries catalog={catalog} onRetried={() => void refresh(agentId).catch(showError)} /> : null}
+
       {editing && <ConnectionDialog agentId={agentId} connection={connections.find((item) => item.provider === editing.provider)}
         entry={editing} onClose={() => setEditing(null)} onSaved={async () => {
         setEditing(null); await refresh(agentId); toast.success(`${editing.name} saved`);
@@ -461,8 +465,7 @@ function IntegrationCard({
 }) {
   const { entry, binding, connection, ready, builtIn, on } = row;
   const delivery = binding?.lastDelivery;
-  const deliverySkipped = delivery?.status === "skipped";
-  const deliveryFailed = delivery && delivery.status !== "delivered" && !deliverySkipped;
+  const deliveryState = delivery ? describeDelivery(delivery) : null;
   const timing = [entry.duringCall ? "During calls" : null, entry.postCall ? "After calls" : null].filter(Boolean).join(" · ");
   const switchId = `use-${entry.provider}`;
 
@@ -499,10 +502,10 @@ function IntegrationCard({
           <div className="mt-3 grid gap-1 text-[0.74rem] text-fg-muted">
             {connection?.externalAccountId ? <p className="m-0 truncate">Connected as <span className="text-fg-soft">{connection.externalAccountId}</span></p> : null}
             {delivery ? (
-              <p className={cn("m-0 flex min-w-0 items-center gap-1.5", deliveryFailed && "text-danger")}>
-                <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", deliveryFailed ? "bg-danger" : deliverySkipped ? "bg-warning" : "bg-success")} />
+              <p title={deliveryState?.detail} className={cn("m-0 flex min-w-0 items-center gap-1.5", deliveryState?.tone === "danger" && "text-danger")}>
+                <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", deliveryDot[deliveryState?.tone ?? "success"])} />
                 <span className="truncate">
-                  {deliverySkipped ? `Last run skipped${delivery.lastError ? `: ${delivery.lastError}` : ""}` : deliveryFailed ? `Last run failed${delivery.lastError ? `: ${delivery.lastError}` : ""}` : `Last ran ${formatRelative(delivery.deliveredAt ?? delivery.createdAt)}`}
+                  {delivery.status === "delivered" ? `Last ran ${formatRelative(delivery.deliveredAt ?? delivery.createdAt)}` : `Last run: ${deliveryState?.label.toLowerCase()}. ${deliveryState?.detail}`}
                 </span>
               </p>
             ) : null}
@@ -542,6 +545,13 @@ function IntegrationCard({
     </article>
   );
 }
+
+const deliveryDot: Record<DeliveryTone, string> = {
+  success: "bg-success",
+  progress: "bg-signal",
+  warning: "bg-warning",
+  danger: "bg-danger",
+};
 
 function formatRelative(value?: string | null) {
   if (!value) return "recently";

@@ -70,7 +70,27 @@ export type IntegrationDelivery = {
   lastError: string | null;
   deliveredAt: string | null;
   createdAt: string;
+  /** Automatic attempts before the delivery stops and waits for a manual retry. */
+  maxAttempts?: number;
+  /** When the next automatic attempt runs; only while it is pending or retrying. */
+  nextAttemptAt?: string | null;
+  updatedAt?: string | null;
 };
+
+/** The workspace's 50 most recent post-call deliveries, newest first. */
+export function getIntegrationDeliveries() {
+  return apiRequest<IntegrationDelivery[]>("/integration-deliveries");
+}
+
+/** Every after-call delivery for one call, oldest first. */
+export function getCallDeliveries(callId: string) {
+  return apiRequest<IntegrationDelivery[]>(`/integration-deliveries?callId=${encodeURIComponent(callId)}`);
+}
+
+/** Sends a failed delivery again, with a fresh set of attempts. */
+export function retryIntegrationDelivery(id: string) {
+  return apiRequest<IntegrationDelivery>(`/integration-deliveries/${encodeURIComponent(id)}/retry`, { method: "POST" });
+}
 
 export type AgentIntegration = {
   provider: string;
