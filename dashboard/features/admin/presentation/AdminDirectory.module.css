@@ -12,7 +12,7 @@
 .listHeader strong { color: #dcebf2; }
 .loadingState { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 180px; color: #7695a6; }
 .dataList { display: grid; gap: 9px; }
-.dataList > button { display: grid; grid-template-columns: auto minmax(220px,1fr) repeat(2,minmax(90px,auto)) auto; align-items: center; gap: 16px; width: 100%; padding: 15px 17px; border: 1px solid #17394b; border-radius: 15px; color: #dcecf3; background: #071b28; text-align: left; cursor: pointer; }
+.dataList > button { display: grid; grid-template-columns: auto minmax(220px,1fr) repeat(3,minmax(90px,auto)) auto; align-items: center; gap: 16px; width: 100%; padding: 15px 17px; border: 1px solid #17394b; border-radius: 15px; color: #dcecf3; background: #071b28; text-align: left; cursor: pointer; }
 .dataList > button:hover { border-color: #28677a; background: #092332; }
 .avatar { display: grid; width: 39px; height: 39px; place-items: center; border-radius: 11px; color: #4ce0d5; background: #0e3340; font-weight: 900; }
 .primary { display: grid; gap: 4px; }
@@ -100,3 +100,5 @@
   .dataList > button { grid-template-columns: auto 1fr; }
   .detailPanel { padding: 30px 23px; }
 }
+.spendMeter{display:grid;gap:9px;padding:13px;border:1px solid #17394b;border-radius:11px;background:#071b28}.spendMeter>div:first-child{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}.spendMeter strong{color:#e4f6f4;font-size:1.05rem}.spendMeter span{color:#7895a6;font-size:.72rem}.spendMeter p{margin:0;color:#ffd18a;font-size:.72rem;line-height:1.45}.meterTrack{height:7px;overflow:hidden;border-radius:999px;background:#10303f}.meterTrack i{display:block;height:100%;border-radius:inherit;background:#45dbd0}.near .meterTrack i{background:#f2b45c}.reached .meterTrack i{background:#ff8d7e}.reached p:first-of-type{color:#ffb4a8}.dataList > button > span:not(.primary):not(.avatar):not(.status) strong.spendValue{text-transform:none}.capNearText{color:#ffd18a}.capReachedText{color:#ffb4a8}.auditLink{color:#6fd8cf;font-size:.72rem;text-decoration:underline;text-underline-offset:3px}
+.currencyTag{display:grid;place-items:center;border:1px solid #21485a;border-radius:9px;color:#9fdcd5;background:#0b2635;font-size:.75rem;font-weight:800}.policyHint{color:#7895a6;font-size:.68rem;line-height:1.45}.policyWarning{padding:10px 12px;border:1px solid #5c4720;border-radius:10px;color:#ffd18a;background:#2b2314;font-size:.72rem;line-height:1.45}

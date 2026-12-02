@@ -97,6 +97,27 @@ class TelnyxInboundCallHandlingTest {
     }
 
     @Test
+    void aWorkspaceAtItsSpendingCapIsRecordedAsSuchNotAsCallingSwitchedOff() throws Exception {
+        doThrow(new com.sauti.provisioning.ProviderUseBlockedException("spending_cap_reached", "cap"))
+                .when(policies).authorize(tenantId, "live_calling");
+
+        initiated();
+
+        verify(pipeline).recordUnansweredInboundCall(agent, CONTROL, "+254711111111", "spending_cap_reached");
+        verify(telnyx).reject(CONTROL);
+    }
+
+    @Test
+    void aWorkspaceWithoutCallingApprovalIsRecordedAsCallingNotAllowed() throws Exception {
+        doThrow(new com.sauti.provisioning.ProviderUseBlockedException("not_approved", "pending"))
+                .when(policies).authorize(tenantId, "live_calling");
+
+        initiated();
+
+        verify(pipeline).recordUnansweredInboundCall(agent, CONTROL, "+254711111111", "calling_not_allowed");
+    }
+
+    @Test
     void duringOpeningHoursTheAssistantAnswersWithTheGreeting() throws Exception {
         initiated();
 

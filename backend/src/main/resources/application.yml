@@ -69,6 +69,8 @@ sauti:
     api-key: ${SAUTI_OPERATOR_API_KEY:}
   admin:
     emails: ${SAUTI_PLATFORM_ADMIN_EMAILS:}
+    # Linked from the spending cap warnings sent to every platform admin.
+    workspaces-url: ${SAUTI_ADMIN_WORKSPACES_URL:${DASHBOARD_BASE_URL:http://localhost:8088}/admin/workspaces}
   recordings:
     directory: ${SAUTI_RECORDINGS_DIR:/data/recordings}
   document-storage:

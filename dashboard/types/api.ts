@@ -83,6 +83,17 @@ export type AdminOverview = {
   newDemoRequests: number;
   invitedDemoRequests: number;
   activatedPilots: number;
+  /** Workspaces whose paid resources wait for a platform admin's approval. */
+  pendingApprovals: number;
+  /** Approved workspaces at 80%+ of their monthly cap, or with spend in another currency. */
+  spendWatch: AdminSpendWatchItem[];
+};
+
+export type AdminSpendWatchItem = {
+  tenantId: string; businessName: string; currency: string; monthlyBudget: number;
+  spentThisMonth: number; percentUsed: number; capReached: boolean;
+  /** Spend in other currencies, which the cap cannot count. */
+  otherCurrencySpend: Record<string, number>;
 };
 
 export type AdminBillingReadiness = {
@@ -221,7 +232,10 @@ export type AdminDemoRequestPage = {
 
 export type AdminAuditEvent = {
   id: string; actorEmail: string; action: string; resourceType: string;
-  resourceId: string; summary: string; createdAt: string;
+  resourceId: string;
+  /** The workspace or demo request the event is about, when it still exists. */
+  resourceLabel: string | null;
+  summary: string; createdAt: string;
 };
 
 export type AdminAuditPage = {
@@ -243,6 +257,11 @@ export type AdminWorkspace = {
       phoneNumbersApproved: boolean; liveCallingApproved: boolean;
       smsApproved: boolean; whatsappApproved: boolean;
       approvedBy: string | null; approvedAt: string | null; notes: string | null;
+      /** Spend since the 1st of this month (UTC) in the cap's currency, net of provider corrections. */
+      spentThisMonth: number;
+      /** Spend in other currencies, which the cap cannot count. */
+      otherCurrencySpend: Record<string, number>;
+      capReached: boolean;
     } | null;
     createdAt: string;
   };

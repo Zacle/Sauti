@@ -37,7 +37,9 @@ public class PilotProvisioningPolicy extends Auditable {
                           String actor, OffsetDateTime now) {
         var normalizedStatus = status == null ? "" : status.trim().toLowerCase(Locale.ROOT);
         if (!STATUSES.contains(normalizedStatus)) throw new IllegalArgumentException("Unsupported pilot provisioning status");
-        if (currency == null || !currency.trim().matches("[A-Za-z]{3}")) throw new IllegalArgumentException("Budget currency must be a three-letter ISO code");
+        if (currency == null || !"USD".equalsIgnoreCase(currency.trim())) {
+            throw new IllegalArgumentException("Spending caps are set in USD, the currency Telnyx bills in");
+        }
         if (monthlyBudget == null || monthlyBudget.signum() < 0) throw new IllegalArgumentException("Monthly pilot budget cannot be negative");
         this.status = normalizedStatus;
         this.currency = currency.trim().toUpperCase(Locale.ROOT);

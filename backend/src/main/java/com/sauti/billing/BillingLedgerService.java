@@ -60,8 +60,8 @@ public class BillingLedgerService {
         if (limit != null) {
             var start = OffsetDateTime.now(ZoneOffset.UTC)
                     .with(TemporalAdjusters.firstDayOfMonth()).toLocalDate().atStartOfDay().atOffset(ZoneOffset.UTC);
-            var spent = monetaryTotal(ledger.findAllByTenantIdAndCreatedAtGreaterThanEqual(tenantId, start),
-                    normalizedCurrency, "debit");
+            var spent = netSpend(ledger.findAllByTenantIdAndCreatedAtGreaterThanEqual(tenantId, start))
+                    .getOrDefault(normalizedCurrency, BigDecimal.ZERO);
             if (spent.add(amount).compareTo(limit) > 0) {
                 throw new IllegalStateException("This purchase exceeds the workspace monthly spending limit");
             }
@@ -158,10 +158,19 @@ public class BillingLedgerService {
 
     @Transactional(readOnly = true)
     public BigDecimal currentMonthDebitTotal(UUID tenantId, String currency) {
+        return currentMonthSpend(tenantId).getOrDefault(currency(currency), BigDecimal.ZERO);
+    }
+
+    /**
+     * What the workspace's paid resources have cost since the start of this UTC month, per currency:
+     * every priced debit, less the corrections Telnyx made when its confirmed cost came in lower than
+     * the estimate already recorded.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, BigDecimal> currentMonthSpend(UUID tenantId) {
         var start = OffsetDateTime.now(ZoneOffset.UTC).with(TemporalAdjusters.firstDayOfMonth())
                 .toLocalDate().atStartOfDay().atOffset(ZoneOffset.UTC);
-        return monetaryTotal(ledger.findAllByTenantIdAndCreatedAtGreaterThanEqual(tenantId, start),
-                currency(currency), "debit");
+        return netSpend(ledger.findAllByTenantIdAndCreatedAtGreaterThanEqual(tenantId, start));
     }
 
     @Transactional(readOnly = true)
@@ -205,13 +214,18 @@ public class BillingLedgerService {
         }
     }
 
-    private BigDecimal monetaryTotal(List<CommunicationLedgerEntry> entries, String currency, String direction) {
-        return entries.stream()
-                .filter(entry -> direction.equals(entry.getDirection()))
-                .filter(entry -> currency.equals(entry.getCurrency()))
-                .map(CommunicationLedgerEntry::getAmount)
-                .filter(java.util.Objects::nonNull)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    /** Priced debits less provider cost corrections, per currency. Top-up credits are not spend. */
+    static Map<String, BigDecimal> netSpend(List<CommunicationLedgerEntry> entries) {
+        var result = new java.util.TreeMap<String, BigDecimal>();
+        for (var entry : entries) {
+            if (entry.getAmount() == null || entry.getCurrency() == null) continue;
+            if ("debit".equals(entry.getDirection())) {
+                result.merge(entry.getCurrency(), entry.getAmount(), BigDecimal::add);
+            } else if ("credit".equals(entry.getDirection()) && "provider_confirmed".equals(entry.getCostBasis())) {
+                result.merge(entry.getCurrency(), entry.getAmount().negate(), BigDecimal::add);
+            }
+        }
+        return java.util.Collections.unmodifiableMap(result);
     }
 
     private String json(Map<String, Object> metadata) {

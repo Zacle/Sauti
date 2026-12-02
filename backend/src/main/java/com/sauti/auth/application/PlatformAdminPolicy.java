@@ -23,6 +23,11 @@ public class PlatformAdminPolicy {
                 .collect(Collectors.toUnmodifiableSet());
     }
 
+    /** The configured bootstrap admin emails, lower-cased. */
+    public Set<String> emails() {
+        return adminEmails;
+    }
+
     public boolean allows(String email) {
         return email != null && adminEmails.contains(email.trim().toLowerCase(Locale.ROOT));
     }

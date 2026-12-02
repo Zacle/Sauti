@@ -427,6 +427,8 @@ function unansweredReason(reason: string | null) {
       return "Not answered: calls are paused until the workspace’s billing is sorted out.";
     case "calling_not_allowed":
       return "Not answered: live calling isn’t enabled for this workspace yet.";
+    case "spending_cap_reached":
+      return "Not answered: the workspace reached its monthly spending limit.";
     case "not_handled":
       return "Not answered: Sauti was restarting while this call rang.";
     case "agent_unavailable":

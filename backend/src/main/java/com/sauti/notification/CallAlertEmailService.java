@@ -91,6 +91,9 @@ public class CallAlertEmailService {
                     + " because calls are paused on your plan. Call them back, and open Billing to turn calls back on.";
             case "calling_not_allowed" -> "Sauti couldn't answer a call from " + caller
                     + " because live calls aren't switched on for this workspace yet. Call them back.";
+            case "spending_cap_reached" -> "Sauti couldn't answer a call from " + caller
+                    + " because this workspace has reached its monthly spending limit. Call them back, "
+                    + "and contact Sauti to raise the limit.";
             case "agent_unavailable" -> agent + " couldn't start when " + caller
                     + " called, so nobody answered. Call them back.";
             default -> agent + " couldn't answer " + caller + " in time, so nobody answered. Call them back.";

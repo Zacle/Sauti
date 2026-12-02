@@ -108,6 +108,8 @@ public class WorkspaceNotificationService {
                             + "Call them back, and check Billing to turn calls back on.";
                     case "calling_not_allowed" -> "Sauti couldn't answer because live calls aren't switched on "
                             + "for this workspace yet. Call them back.";
+                    case "spending_cap_reached" -> "Sauti couldn't answer because this workspace has reached "
+                            + "its monthly spending limit. Call them back, and contact Sauti to raise the limit.";
                     case "agent_unavailable" -> agent + " couldn't start, so nobody answered. Call them back.";
                     default -> agent + " couldn't answer in time, so nobody answered. Call them back.";
                 };
@@ -177,6 +179,39 @@ public class WorkspaceNotificationService {
         var type = "billing." + unit + (exhausted ? "_used_up" : "_warning");
         return repository.save(new WorkspaceNotification(tenant, type, title, message, "/billing", "billing",
                 alertId, json(payload)));
+    }
+
+    /**
+     * The workspace reached {@code thresholdPercent} (80 or 100) of the monthly spending limit Sauti set for
+     * it. Once per threshold, month and limit. Saved in the caller's transaction.
+     */
+    @Transactional
+    public WorkspaceNotification spendingCapThresholdReached(Tenant tenant, UUID alertId, int thresholdPercent,
+                                                             java.math.BigDecimal spent, java.math.BigDecimal cap,
+                                                             String currency) {
+        var reached = thresholdPercent >= 100;
+        var spentText = money(currency, spent);
+        var capText = money(currency, cap);
+        var resets = java.time.LocalDate.now(ZoneOffset.UTC).withDayOfMonth(1).plusMonths(1)
+                .format(DateTimeFormatter.ofPattern("d MMM uuuu"));
+        var title = reached ? "Monthly spending limit reached" : thresholdPercent + "% of your monthly spending limit used";
+        var message = reached
+                ? spentText + " of " + capText + " spent this month, so new calls and messages are paused until "
+                        + resets + ". Calls already in progress finish normally. Contact Sauti to raise the limit."
+                : spentText + " of " + capText + " spent this month. New calls and messages stop when the limit is "
+                        + "reached; it resets on " + resets + ".";
+        var payload = new LinkedHashMap<String, Object>();
+        payload.put("thresholdPercent", thresholdPercent);
+        payload.put("spent", spent.toPlainString());
+        payload.put("cap", cap.toPlainString());
+        payload.put("currency", currency);
+        var type = "billing.spending_cap_" + (reached ? "reached" : "warning");
+        return repository.save(new WorkspaceNotification(tenant, type, title, message, "/billing", "billing",
+                alertId, json(payload)));
+    }
+
+    private static String money(String currency, java.math.BigDecimal amount) {
+        return currency + " " + amount.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString();
     }
 
     /**

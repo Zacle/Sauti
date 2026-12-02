@@ -27,7 +27,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class CallAlertService {
     private static final Logger LOGGER = LoggerFactory.getLogger(CallAlertService.class);
-    static final Set<String> WORKSPACE_WIDE_REASONS = Set.of("billing_blocked", "calling_not_allowed");
+    static final Set<String> WORKSPACE_WIDE_REASONS = Set.of("billing_blocked", "calling_not_allowed",
+            "spending_cap_reached");
     static final Duration WORKSPACE_WIDE_EMAIL_GAP = Duration.ofHours(24);
     private static final Set<String> FAILED_TRANSFERS = Set.of("busy", "no_answer", "canceled", "failed");
     private static final Set<String> PHONE = Set.of("inbound", "outbound");

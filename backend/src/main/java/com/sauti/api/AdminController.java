@@ -17,7 +17,6 @@ import com.sauti.admin.AdminDtos.AuditPage;
 import com.sauti.admin.AdminDtos.ConfigurePilotPolicy;
 import com.sauti.admin.AdminDtos.PilotReadinessItem;
 import com.sauti.admin.AdminDtos.UpdatePilotReadiness;
-import com.sauti.admin.PlatformAdminAuditService;
 import java.util.UUID;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -33,11 +32,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/admin")
 public class AdminController {
     private final AdminService service;
-    private final PlatformAdminAuditService audit;
 
-    public AdminController(AdminService service, PlatformAdminAuditService audit) {
+    public AdminController(AdminService service) {
         this.service = service;
-        this.audit = audit;
     }
 
     @GetMapping("/overview")
@@ -79,9 +76,11 @@ public class AdminController {
     }
 
     @GetMapping("/audit")
-    AuditPage audit(@RequestParam(defaultValue = "0") int page,
+    AuditPage audit(@RequestParam(defaultValue = "") String workspaceId,
+                    @RequestParam(defaultValue = "") String area,
+                    @RequestParam(defaultValue = "0") int page,
                     @RequestParam(defaultValue = "50") int pageSize) {
-        return audit.list(page, pageSize);
+        return service.auditLog(workspaceId, area, page, pageSize);
     }
 
     @GetMapping("/workspaces")
