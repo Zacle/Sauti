@@ -86,9 +86,10 @@ Product decisions from the user:
   changes by the team.
 - `SautiCalendarFulfillmentTest` mocks the new methods.
 - Verification run:
-  - `./gradlew :backend:test` passes: all 174 test classes in 4 minutes. That run used a 2 GB test heap, set
-    through an init script outside the repo. Under the default 512 MB heap, the test JVM ran out of memory on
-    this machine, which had several other Gradle JVMs running. CI sets no heap, so watch for this there.
+  - `./gradlew :backend:test` passes (4.5 minutes). The test heap is now set to 1536 MB in `backend/build.gradle`.
+    Spring keeps about 15 test contexts alive, at roughly 60 MB each. Under Gradle's default 512 MB, `main`
+    only just fitted, and this branch tipped it into `OutOfMemoryError`: the CI job hung until it was
+    cancelled. A heap histogram showed context memory, not a leak, and the 2 GB run finished in normal time.
   - In `dashboard/`, `npm run typecheck`, `npm run lint` and `npm run test:lib` pass.
   - Checked in the preview: Settings > Notifications (switches, save, header, phone width) and the bell, with
     the new fixtures.

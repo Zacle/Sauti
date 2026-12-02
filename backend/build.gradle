@@ -49,6 +49,9 @@ dependencies {
 tasks.named("test") {
     useJUnitPlatform()
     systemProperty "sauti.auth.public-registration-enabled", "true"
+    // Spring keeps every distinct test context alive (about 15, roughly 60 MB each), which outgrows
+    // Gradle's default 512 MB test heap and ends in OutOfMemoryError.
+    maxHeapSize = "1536m"
 }
 
 tasks.named("processResources") {
