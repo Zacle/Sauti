@@ -70,6 +70,22 @@ public class AccountQueries {
         return platformAdmins.existsById(user.getId()) || bootstrapAdmins.allows(user.getEmail());
     }
 
+    /**
+     * Everyone with the platform admin role: accounts in the admin table and the configured bootstrap
+     * emails. Used to send platform alerts (spending caps) to every admin.
+     */
+    @Transactional(readOnly = true)
+    public java.util.SortedSet<String> platformAdminEmails() {
+        var emails = new java.util.TreeSet<String>(bootstrapAdmins.emails());
+        var ids = platformAdmins.findAll().stream().map(admin -> admin.userId()).toList();
+        users.findAllById(ids).forEach(user -> {
+            if (!user.isDeleted() && user.getEmail() != null) {
+                emails.add(user.getEmail().trim().toLowerCase(java.util.Locale.ROOT));
+            }
+        });
+        return emails;
+    }
+
     /** The name used in account emails: the person's first workspace, or their email. */
     @Transactional(readOnly = true)
     public String displayName(User user) {

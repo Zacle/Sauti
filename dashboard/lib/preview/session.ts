@@ -16,7 +16,8 @@ export const previewSession: AuthSession = {
   accessToken: "preview",
   role: "OWNER",
   tenant: previewWorkspace,
-  platformAdminSession: false,
+  // Lets the dev preview open the platform admin pages too; production sessions come from the API.
+  platformAdminSession: true,
   account: {
     id: "user-preview",
     email: "owner@brightsmile.example",

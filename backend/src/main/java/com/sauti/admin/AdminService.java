@@ -94,7 +94,66 @@ public class AdminService {
     public Overview overview() {
         return new Overview(tenants.count(), calls.count(), bookings.count(), calls.countDistinctCustomerNumbers(),
                 demoRequests.countByStatus("new"), demoRequests.countByStatus("invited"),
-                demoRequests.countByStatus("activated"));
+                demoRequests.countByStatus("activated"), provisioningPolicies.countByStatus("pending"),
+                spendWatch());
+    }
+
+    /** Approved workspaces close to (80%+) or at their monthly cap, or spending in a currency the cap can't count. */
+    private java.util.List<AdminDtos.SpendWatchItem> spendWatch() {
+        var capped = provisioningPolicies.capped();
+        if (capped.isEmpty()) return java.util.List.of();
+        var names = new java.util.HashMap<UUID, String>();
+        tenants.findAllById(capped.stream().map(com.sauti.provisioning.PilotProvisioningPolicy::getTenantId).toList())
+                .forEach(tenant -> names.put(tenant.getId(), tenant.getBusinessName()));
+        var result = new ArrayList<AdminDtos.SpendWatchItem>();
+        for (var policy : capped) {
+            var spend = provisioningPolicies.spend(policy);
+            var percent = percentUsed(spend.spent(), policy.getMonthlyBudget());
+            if (percent < 80 && spend.otherCurrency().isEmpty()) continue;
+            result.add(new AdminDtos.SpendWatchItem(policy.getTenantId(),
+                    names.getOrDefault(policy.getTenantId(), "Unknown workspace"), policy.getCurrency(),
+                    policy.getMonthlyBudget(), spend.spent(), percent, spend.capReached(), spend.otherCurrency()));
+        }
+        result.sort(Comparator.comparingInt(AdminDtos.SpendWatchItem::percentUsed).reversed());
+        return result;
+    }
+
+    static int percentUsed(java.math.BigDecimal spent, java.math.BigDecimal budget) {
+        if (budget == null || budget.signum() <= 0) return 0;
+        return spent.multiply(java.math.BigDecimal.valueOf(100))
+                .divide(budget, 0, java.math.RoundingMode.FLOOR).min(java.math.BigDecimal.valueOf(999)).intValue();
+    }
+
+    /** The audit log, newest first, with each event's workspace or demo request named. */
+    @Transactional(readOnly = true)
+    public AdminDtos.AuditPage auditLog(String workspaceId, String area, int page, int pageSize) {
+        var result = audit.find(workspaceId, area, page, pageSize);
+        var events = result.getContent();
+        var labels = new java.util.HashMap<String, String>();
+        var workspaceIds = ids(events, "workspace");
+        if (!workspaceIds.isEmpty()) tenants.findAllById(workspaceIds)
+                .forEach(tenant -> labels.put(tenant.getId().toString(), tenant.getBusinessName()));
+        var requestIds = ids(events, "demo_request");
+        if (!requestIds.isEmpty()) demoRequests.findAllById(requestIds)
+                .forEach(request -> labels.put(request.getId().toString(), request.getBusinessName()));
+        var items = events.stream().map(event -> new AdminDtos.AuditItem(
+                event.getId(), event.getActorEmail(), event.getAction(), event.getResourceType(),
+                event.getResourceId(), labels.get(event.getResourceId()), event.getSummary(),
+                event.getCreatedAt())).toList();
+        return new AdminDtos.AuditPage(items, result.getTotalElements(), result.getNumber(), result.getSize());
+    }
+
+    private static java.util.List<UUID> ids(java.util.List<PlatformAdminAuditEvent> events, String type) {
+        var result = new java.util.LinkedHashSet<UUID>();
+        for (var event : events) {
+            if (!type.equals(event.getResourceType())) continue;
+            try {
+                result.add(UUID.fromString(event.getResourceId()));
+            } catch (IllegalArgumentException notAnId) {
+                // Older events may name something other than an id; they keep their raw reference.
+            }
+        }
+        return java.util.List.copyOf(result);
     }
 
     @Transactional(readOnly = true)
@@ -222,11 +281,14 @@ public class AdminService {
     @Transactional
     public WorkspaceItem configurePilotPolicy(UUID tenantId, AdminDtos.ConfigurePilotPolicy request, String actor) {
         tenants.findById(tenantId).orElseThrow(() -> new IllegalArgumentException("Workspace not found"));
+        var before = PolicySnapshot.of(provisioningPolicies.find(tenantId));
         var policy = provisioningPolicies.configure(tenantId, request.status(), request.currency(),
                 request.monthlyBudget(), request.phoneNumbersApproved(), request.liveCallingApproved(),
                 request.smsApproved(), request.whatsappApproved(), request.notes(), actor);
+        var changes = before.changesTo(PolicySnapshot.of(policy));
         audit.record(actor, "pilot.provisioning_policy.updated", "workspace", tenantId.toString(),
-                "Pilot budget and provider capabilities updated to " + policy.getStatus());
+                changes.isEmpty() ? "Approvals and spending cap saved with no changes"
+                        : String.join("; ", changes));
         return workspace(tenantId);
     }
 
@@ -398,9 +460,47 @@ public class AdminService {
 
     private AdminDtos.PilotPolicyItem pilotPolicy(UUID tenantId) {
         var policy = provisioningPolicies.find(tenantId);
-        return policy == null ? null : new AdminDtos.PilotPolicyItem(policy.getStatus(), policy.getCurrency(),
+        if (policy == null) return null;
+        var spend = provisioningPolicies.spend(policy);
+        return new AdminDtos.PilotPolicyItem(policy.getStatus(), policy.getCurrency(),
                 policy.getMonthlyBudget(), policy.isPhoneNumbersApproved(), policy.isLiveCallingApproved(),
                 policy.isSmsApproved(), policy.isWhatsappApproved(), policy.getApprovedBy(),
-                policy.getApprovedAt(), policy.getNotes());
+                policy.getApprovedAt(), policy.getNotes(), spend.spent(), spend.otherCurrency(),
+                spend.capReached());
+    }
+
+    /** A policy's values before or after a save, so the audit log says exactly what changed. */
+    record PolicySnapshot(String status, String currency, java.math.BigDecimal budget, boolean phoneNumbers,
+                          boolean liveCalling, boolean sms, boolean whatsapp, String notes) {
+        static PolicySnapshot of(com.sauti.provisioning.PilotProvisioningPolicy policy) {
+            if (policy == null) {
+                return new PolicySnapshot("none", "USD", java.math.BigDecimal.ZERO, false, false, false, false, null);
+            }
+            return new PolicySnapshot(policy.getStatus(), policy.getCurrency(), policy.getMonthlyBudget(),
+                    policy.isPhoneNumbersApproved(), policy.isLiveCallingApproved(), policy.isSmsApproved(),
+                    policy.isWhatsappApproved(), policy.getNotes());
+        }
+
+        java.util.List<String> changesTo(PolicySnapshot after) {
+            var changes = new ArrayList<String>();
+            if (!status.equals(after.status)) changes.add("Status " + status + " → " + after.status);
+            if (!currency.equals(after.currency) || budget.compareTo(after.budget) != 0) {
+                changes.add("Monthly cap " + money(currency, budget) + " → " + money(after.currency, after.budget));
+            }
+            capability(changes, "Phone numbers", phoneNumbers, after.phoneNumbers);
+            capability(changes, "Live calling", liveCalling, after.liveCalling);
+            capability(changes, "SMS", sms, after.sms);
+            capability(changes, "WhatsApp", whatsapp, after.whatsapp);
+            if (!java.util.Objects.equals(notes, after.notes)) changes.add("Notes updated");
+            return changes;
+        }
+
+        private static void capability(java.util.List<String> changes, String label, boolean before, boolean after) {
+            if (before != after) changes.add(label + (after ? " allowed" : " not allowed"));
+        }
+
+        private static String money(String currency, java.math.BigDecimal amount) {
+            return currency + " " + amount.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString();
+        }
     }
 }

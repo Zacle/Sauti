@@ -2,6 +2,151 @@
 
 This document lets a new coding agent continue safely from the previous state. Update it after every meaningful change.
 
+### 2026-12-02: FR11 platform admin, phase 2 (cap warnings at 80% and 100%, USD-only caps, WhatsApp approve-only)
+
+Same branch `admin/platform-controls`, on top of phase 1. Not committed. Product decisions from the user:
+- Warn both the business and Sauti's admins at 80% and at 100% of the monthly cap.
+- A call in progress at the cap finishes. Only new calls and messages are refused (unchanged from phase 1).
+- WhatsApp doesn't count toward caps: each business pays Meta through its own account. It stays an on/off
+  approval.
+- Caps are in USD only.
+- Workspaces created before caps existed stay unlimited (no backfill).
+
+- **Cap warnings:**
+  - New `SpendingCapAlert` (migration `V92__spending_cap_alerts.sql`). It is unique per workspace, month,
+    cap amount, threshold (80/100) and audience (`business`, `platform`). Raising the cap starts the
+    warnings again for the new amount.
+  - `SpendingCapAlertWorker.scan` (every 2 min, `sauti.provisioning.cap-alert-scan-delay-ms`) runs
+    `SpendingCapAlertService.check` for every approved workspace with a positive cap, each in its own
+    transaction. Spend is `BillingLedgerService.currentMonthSpend` in the cap's currency.
+  - Passing 80% and 100% in one go records 80% as `skipped`, so only the cap warning goes out.
+  - **Business:** a bell notification (`WorkspaceNotificationService.spendingCapThresholdReached`, types
+    `billing.spending_cap_warning` and `billing.spending_cap_reached`; the second is marked as needing
+    action in the bell), plus an email to the workspace owner's address.
+  - **Admins:** every platform admin gets their own email: accounts in `platform_admins` plus the bootstrap
+    `SAUTI_PLATFORM_ADMIN_EMAILS` (`AccountQueries.platformAdminEmails`). There is no separate alert address.
+    Admin rows are written in the same pass as the business row, so someone made an admin later isn't sent
+    old warnings. With no admin at all, one `skipped` row is saved. The link is `SAUTI_ADMIN_WORKSPACES_URL`,
+    which production compose builds from `SAUTI_ADMIN_DOMAIN`.
+  - Emails: template `email/spending-cap.html`, sent by `sendDue` every 15 s and retried up to 8 times.
+- **USD only:** `PilotProvisioningPolicy.configure` refuses any other currency ("Spending caps are set in
+  USD, the currency Telnyx bills in"). The admin form shows a fixed USD tag. A cap saved earlier in another
+  currency keeps working as it is. The panel warns that saving converts it to USD (same number).
+- **WhatsApp:** the panel says WhatsApp is approve-only and not counted toward the cap.
+- **Files:**
+  - Backend `provisioning/{SpendingCapAlert, SpendingCapAlertRepository, SpendingCapAlertService,
+    SpendingCapAlertWorker, SpendingCapEmailService, PilotProvisioningPolicy}`,
+    `notification/WorkspaceNotificationService`, `templates/email/spending-cap.html`, `application.yml`,
+    `deploy/.env.production.example`, `V92__spending_cap_alerts.sql`.
+  - Dashboard `features/admin/presentation/AdminWorkspaces.tsx` (+ CSS),
+    `features/notifications/domain/notification-kinds.ts` (+ test), `lib/preview/fixtures.ts`.
+- **Tests:**
+  - New `SpendingCapAlertTest` (Spring, H2) covers:
+    - one warning for each audience at 80%, then at the cap, and never twice
+    - jumping straight past the cap sends only the cap warning
+    - raising the cap starts the warnings again
+    - pending workspaces are ignored
+    - emails retry until they are sent
+    - the email wording and links
+    - caps are USD only
+  - The notification-kinds test covers the new bell types.
+- **Verification:**
+  - `./gradlew :backend:test` passed.
+  - `npm run typecheck` and `npm run lint` passed.
+  - The notification-kinds node test passed.
+  - Preview (port 8093): the workspace panel shows the USD tag, the WhatsApp note and the warning for a GBP
+    cap. The bell shows the 80% warning.
+- **Deploy note:** V92 only adds a table. No new settings are needed. On the first scan after deploy, workspaces already past 80% or 100% this month get their
+  warning once.
+- **Not verified:** real delivery of the new email through Resend.
+- **Still open for FR11:**
+  - Direct invitations without a demo request.
+  - Read-only platform admins.
+  - Older workspaces without a policy stay unlimited (by decision). They show "No cap" in the list.
+
+### 2026-12-02: FR11 platform admin, phase 1 (honest spending caps, spend on screen, readable audit log)
+
+Branch `admin/platform-controls`, cut from `main` at `9c99aa3` (after PRs #17, #18, #19). Not committed. No
+migration. No product decisions were taken; the open ones are listed at the end.
+FR11: a pilot invitation flow, per-workspace spending caps on paid resources (numbers, calling, SMS,
+WhatsApp), and a cross-workspace overview and audit log.
+
+How it works today (unchanged by this phase):
+- **Invitations:** a demo request (`DemoRequestService`) is reviewed in the admin app; `PilotInvitationService`
+  issues a 72-hour single-use token, emails it with retries, and can resend (new token), revoke or reject.
+  Accepting creates the workspace and its pending policy. Admins can only invite from a demo request.
+- **Caps:** every new workspace gets a `pilot_provisioning_policies` row (status `pending`, budget 0, all four
+  capabilities off) from `WorkspaceCreatedPolicyListener`. `PilotProvisioningPolicyService.authorize` is
+  called before number purchase (`AgentService`), inbound and outbound calls (`TelnyxCallControlService`,
+  `OutboundCallService`), the SMS tool, and every WhatsApp send. Workspaces created before the listener have
+  no policy and are not limited.
+- **Spend:** the ledger (`communication_ledger_entries`) gets a debit for the number quote at purchase, Telnyx's
+  confirmed cost after each call and SMS (`ProviderCostReconciliationService`, polled every 30 s), or the
+  fallback rate card when Telnyx never answers. WhatsApp only counts if `SAUTI_BILLING_FALLBACK_WHATSAPP_PER_MESSAGE`
+  is set (it is `0` in `.env.production.example`, so WhatsApp spend is never counted today).
+
+What was wrong, and is fixed:
+- **Corrections counted as spend:** when Telnyx's confirmed cost came in under an estimate, the correction
+  credit was ignored, so the cap (and the billing account's monthly spending limit) saw more spend than
+  there was. New `BillingLedgerService.currentMonthSpend` / `netSpend`: priced debits less
+  `provider_confirmed` credits, per currency. Top-up credits are not spend.
+- **Cap edge:** calls and messages have no price up front (estimate 0), and the check was `spent + 0 > cap`,
+  so a workspace exactly at its cap could keep going. Now: with a known price the charge must fit; with no
+  price, use stops once spend is at or over the cap. A call already in progress is not cut off.
+- **Why a call was refused:** a workspace at its cap had its inbound calls recorded as "live calls aren't
+  switched on". `authorize` now throws `ProviderUseBlockedException` (an `IllegalStateException`, so existing
+  catches still work) with a reason: `not_approved`, `no_budget`, `currency_mismatch`,
+  `spending_cap_reached`. Inbound calls at the cap are recorded as `spending_cap_reached`; the bell, the
+  missed-call email (FR10 `CallAlertService` treats it as workspace-wide) and the Calls page say the monthly
+  spending limit was reached.
+- **Admins couldn't see spend:** `PilotPolicyItem` now carries `spentThisMonth`, `otherCurrencySpend` and
+  `capReached`. The workspace panel shows a meter ("USD 50.40 spent this month of USD 50.00"), says what
+  stops at the cap, and warns when there is spend in a currency the cap can't count. The list has a
+  "Spend this month" column. Labels say "spending cap" instead of "pilot budget".
+- **Overview:** `Overview` adds `pendingApprovals` and `spendWatch` (approved workspaces at 80%+ of their
+  cap, or with other-currency spend). The admin Overview has a "Spending caps" card listing them.
+- **Audit log:**
+  - Policy saves recorded only "updated to approved". They now record each change, e.g.
+    "Status pending → approved; Monthly cap USD 0.00 → USD 50.00; Live calling allowed".
+  - `GET /admin/audit` takes `workspaceId` and `area` (`invitations`, `approvals`, `allowances`,
+    `readiness`, `launch`, `reliability`). Each event carries `resourceLabel` (the workspace's or demo
+    request's name).
+  - The page has an area filter and "Show older changes" (it used to show the first 50 only), and is
+    reachable per workspace from its panel. Summaries over 500 characters are cut instead of failing the
+    save.
+  - The page said "Immutable records"; nothing enforces that in the database, so it now says what it is.
+- **Preview:** admin sample data in `lib/preview/fixtures.ts`; the preview session has
+  `platformAdminSession: true` so `/admin` opens in the dev preview.
+
+Files: `billing/BillingLedgerService`, `provisioning/{PilotProvisioningPolicyService, PilotProvisioningPolicyRepository,
+ProviderUseBlockedException}`, `admin/{AdminDtos, AdminService, PlatformAdminAuditService, PlatformAdminAuditRepository}`,
+`api/AdminController`, `telnyx/TelnyxCallControlService`, `notification/{CallAlertService, CallAlertEmailService,
+WorkspaceNotificationService}`; dashboard `features/admin/{domain/spend.ts, presentation/AdminOverview, AdminWorkspaces,
+AdminAudit + CSS}`, `app/(admin)/admin/audit/page.tsx`, `features/calls/CallsPage/CallsPage.tsx`, `lib/api/admin.ts`,
+`types/api.ts`, `lib/preview/{fixtures, session}.ts`.
+
+Tests: `MonthlySpendTest` (new), `PilotProvisioningPolicyServiceTest` (cap edge, reasons, spend summary),
+`AdminServiceTest` (overview watch list, audit wording, audit labels), `TelnyxInboundCallHandlingTest`
+(cap reached vs not approved).
+
+Verification:
+- `./gradlew :backend:test` passed.
+- `npm run typecheck` and `npm run lint` passed.
+- Preview (port 8093, sample data): Overview "Spending caps" card, the Workspaces spend column, the spend meter at the cap, the audit page filtered by workspace and by area. No console errors.
+- Not verified: real Telnyx costs against a cap in production; the change only affects how existing ledger rows are added up.
+
+Still open for FR11 (need the user's decision):
+- Cap behaviour: warn before the cap (who, at what %), and whether to end a call in progress at the cap or
+  reserve an estimate before each call/message.
+- WhatsApp spend isn't counted unless a per-message rate is configured. Who pays Meta (Sauti or the
+  business's own WhatsApp account) decides whether it should count.
+- Workspaces created before the policy listener have no policy and no cap. Backfill them as approved with a
+  cap, or leave them.
+- Currency: the cap ignores spend in other currencies (now shown as a warning). Telnyx bills in USD, so
+  locking caps to USD may be simplest.
+- Invitations: only from demo requests. A direct "invite this email" and an expiry choice are product calls.
+- Admin roles: every platform admin can do everything; there is no read-only admin.
+
 ### 2026-12-02: FR9 analytics, phase 2 (WhatsApp apart, one light query, custom dates, CSV, one answered rule)
 
 Same branch and worktree as phase 1 (`analytics/trends-over-time`), still uncommitted. One product decision from

@@ -5,7 +5,7 @@ export type NotificationLook =
 
 /** The look for a notification type, and whether it asks someone to act (shown in amber). */
 export function describeNotification(type: string): { look: NotificationLook; actionRequired: boolean } {
-  if (type.startsWith("billing.")) return { look: "usage", actionRequired: type.endsWith("_used_up") };
+  if (type.startsWith("billing.")) return { look: "usage", actionRequired: type.endsWith("_used_up") || type === "billing.spending_cap_reached" };
   if (type.startsWith("integration.")) return { look: "delivery", actionRequired: true };
   switch (type) {
     case "call.missed": return { look: "missed_call", actionRequired: true };

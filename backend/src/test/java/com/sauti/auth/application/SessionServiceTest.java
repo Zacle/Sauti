@@ -132,6 +132,7 @@ class SessionServiceTest {
         @Override public Optional<com.sauti.auth.domain.PlatformAdmin> findById(UUID userId) { return Optional.empty(); }
         @Override public boolean existsById(UUID userId) { return false; }
         @Override public void deleteById(UUID userId) { }
+        @Override public java.util.List<com.sauti.auth.domain.PlatformAdmin> findAll() { return java.util.List.of(); }
     }
 
     private static final class FakeAccessTokens implements AccessTokens {

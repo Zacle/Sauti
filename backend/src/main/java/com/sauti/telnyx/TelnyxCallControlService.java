@@ -326,6 +326,8 @@ public class TelnyxCallControlService {
         }
         try {
             provisioningPolicies.authorize(tenantId, "live_calling");
+        } catch (com.sauti.provisioning.ProviderUseBlockedException blocked) {
+            return blocked.spendingCapReached() ? "spending_cap_reached" : "calling_not_allowed";
         } catch (IllegalStateException blocked) {
             return "calling_not_allowed";
         }

@@ -10,8 +10,18 @@ import com.sauti.webanalytics.PublicWebAnalyticsDtos.WebAnalyticsSnapshot;
 public final class AdminDtos {
     private AdminDtos() { }
 
+    /**
+     * @param pendingApprovals workspaces whose paid resources wait for a platform admin to approve them
+     * @param spendWatch       approved workspaces at 80% or more of their monthly cap, or with spend the
+     *                         cap cannot count because it is in another currency
+     */
     public record Overview(long workspaces, long calls, long bookings, long customers,
-                           long newDemoRequests, long invitedDemoRequests, long activatedPilots) { }
+                           long newDemoRequests, long invitedDemoRequests, long activatedPilots,
+                           long pendingApprovals, List<SpendWatchItem> spendWatch) { }
+
+    public record SpendWatchItem(UUID tenantId, String businessName, String currency, BigDecimal monthlyBudget,
+                                 BigDecimal spentThisMonth, int percentUsed, boolean capReached,
+                                 java.util.Map<String, BigDecimal> otherCurrencySpend) { }
 
     public record InvitationState(UUID id, String deliveryStatus, int deliveryAttempts,
                                   OffsetDateTime lastDeliveryAttemptAt, OffsetDateTime sentAt,
@@ -36,14 +46,17 @@ public final class AdminDtos {
     public record DemoRequestPage(List<DemoRequestItem> requests, long total, int page, int pageSize) { }
     public record UpdateDemoRequest(String assignedTo, String internalNotes) { }
     public record RejectDemoRequest(String reason) { }
+    /** {@code resourceLabel} names the workspace or demo request the event was about, when known. */
     public record AuditItem(UUID id, String actorEmail, String action, String resourceType,
-                            String resourceId, String summary, OffsetDateTime createdAt) { }
+                            String resourceId, String resourceLabel, String summary, OffsetDateTime createdAt) { }
     public record AuditPage(List<AuditItem> events, long total, int page, int pageSize) { }
 
     public record PilotPolicyItem(String status, String currency, BigDecimal monthlyBudget,
                                   boolean phoneNumbersApproved, boolean liveCallingApproved,
                                   boolean smsApproved, boolean whatsappApproved,
-                                  String approvedBy, OffsetDateTime approvedAt, String notes) { }
+                                  String approvedBy, OffsetDateTime approvedAt, String notes,
+                                  BigDecimal spentThisMonth, java.util.Map<String, BigDecimal> otherCurrencySpend,
+                                  boolean capReached) { }
     /**
      * Minutes and outbound messages added to a workspace's allowance, and why (kept in the audit log).
      * A null amount leaves that part of the grant unchanged.

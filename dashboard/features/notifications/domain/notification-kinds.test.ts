@@ -13,6 +13,11 @@ test("usage asks for action only once it is used up", () => {
   assert.equal(describeNotification("billing.messages_used_up").actionRequired, true);
 });
 
+test("a spending cap warning informs; reaching the cap asks for action", () => {
+  assert.deepEqual(describeNotification("billing.spending_cap_warning"), { look: "usage", actionRequired: false });
+  assert.deepEqual(describeNotification("billing.spending_cap_reached"), { look: "usage", actionRequired: true });
+});
+
 test("booking changes and unknown types fall back calmly", () => {
   assert.equal(describeNotification("booking.calendar_sync_failed").actionRequired, true);
   assert.deepEqual(describeNotification("booking.cancelled"), { look: "cancelled", actionRequired: false });

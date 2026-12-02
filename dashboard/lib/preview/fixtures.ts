@@ -458,6 +458,7 @@ const routes: Record<string, unknown> = {
       { id: "n-transfer", type: "call.transfer_failed", title: "Transfer didn't connect", message: "+254 733 210 987 asked Front desk for a person, but nobody answered. Call them back.", href: "/calls?call=call-1002", resourceType: "call", resourceId: "call-1002", payload: { callId: "call-1002", agentName: "Front desk", reason: "no_answer" }, createdAt: iso(now - 22 * 60_000), readAt: null },
       { id: "n-night", type: "call.after_hours", title: "After-hours call from +254 701 555 010", message: "Front desk took a message. Open the call to read it.", href: "/calls?call=call-1003", resourceType: "call", resourceId: "call-1003", payload: { callId: "call-1003", agentName: "Front desk", reason: "take_message" }, createdAt: iso(now - 9 * 3_600_000), readAt: iso(now - 8 * 3_600_000) },
       { id: "n-int", type: "integration.delivery_failed", title: "Couldn't send to HubSpot", message: "A call's results couldn't be sent to HubSpot (Provider returned HTTP 401: Authentication credentials not found). Fix the cause, then use Send again under After-call deliveries.", href: "/dashboard/integrations", resourceType: "integration", resourceId: "alert-int-1", payload: { provider: "hubspot", providerName: "HubSpot", callId: "call-1002" }, createdAt: iso(now - 58 * 60_000), readAt: null },
+      { id: "n-cap", type: "billing.spending_cap_warning", title: "80% of your monthly spending limit used", message: "USD 40.20 of USD 50.00 spent this month. New calls and messages stop when the limit is reached; it resets on 1 Jan 2027.", href: "/billing", resourceType: "billing", resourceId: "cap-alert-1", payload: { thresholdPercent: 80, spent: "40.20", cap: "50.00", currency: "USD" }, createdAt: iso(now - 30 * 60_000), readAt: null },
       { id: "n0", type: "billing.minutes_warning", title: "80% of your call minutes used", message: "600 of 750 minutes used. New AI calls pause when they run out; minutes renew on 5 Dec 2026.", href: "/billing", resourceType: "billing", resourceId: "alert-1", payload: { thresholdPercent: 80 }, createdAt: iso(now - 15 * 60_000), readAt: null },
       { id: "n1", type: "booking.confirmed", title: "New booking", message: "Amani Kariuki booked a dental cleaning for Thursday 9:00.", href: "/bookings", resourceType: "booking", resourceId: "booking-6", payload: {}, createdAt: iso(now - 40 * 60_000), readAt: null },
       { id: "n2", type: "booking.calendar_sync_failed", title: "Booking saved, calendar sync failed", message: "Wanjiru Kamau was saved in Sauti, but the external calendar needs attention.", href: "/bookings", resourceType: "booking", resourceId: "booking-10", payload: {}, createdAt: iso(now - 3 * 3_600_000), readAt: null },
@@ -617,10 +618,89 @@ function withoutQuery(path: string) {
   return path.split("?")[0];
 }
 
+
+/* ---------- Platform admin (admin.sauti.uk) sample data ---------- */
+
+function adminPolicy(status: string, monthlyBudget: number, spentThisMonth: number, otherCurrencySpend: Record<string, number> = {}) {
+  return {
+    status, currency: "USD", monthlyBudget, phoneNumbersApproved: status === "approved", liveCallingApproved: status === "approved",
+    smsApproved: status === "approved", whatsappApproved: false, approvedBy: status === "approved" ? "ops@sauti.uk" : null,
+    approvedAt: status === "approved" ? iso(now - 86_400_000 * 12) : null, notes: null,
+    spentThisMonth, otherCurrencySpend, capReached: monthlyBudget > 0 && spentThisMonth >= monthlyBudget,
+  };
+}
+
+function adminWorkspace(id: string, businessName: string, email: string, countryCode: string, calls: number, policy: ReturnType<typeof adminPolicy>) {
+  return {
+    id, businessName, email, countryCode, plan: "growth", status: "active", minutesUsed: 212, minutesLimit: 750, extraMinutes: 0,
+    messagesUsed: 40, messagesLimit: 300, extraMessages: 0, trial: false, agents: 2, calls, bookings: Math.round(calls / 4),
+    customers: Math.round(calls * 0.7), pilotPolicy: policy, createdAt: iso(now - 86_400_000 * 40),
+  };
+}
+
+const adminWorkspaces = [
+  adminWorkspace("ws-bright", "Bright Smile Dental", "owner@brightsmile.example", "KE", 214, adminPolicy("approved", 50, 50.4)),
+  adminWorkspace("ws-coast", "Coast Physio", "hello@coastphysio.example", "KE", 96, adminPolicy("approved", 40, 33.1)),
+  adminWorkspace("ws-lagos", "Lagos Legal Partners", "desk@lagoslegal.example", "NG", 41, adminPolicy("approved", 100, 12.75, { EUR: 3.2 })),
+  adminWorkspace("ws-accra", "Accra Eye Centre", "front@accraeye.example", "GH", 18, { ...adminPolicy("approved", 30, 0), currency: "GBP" }),
+  adminWorkspace("ws-kampala", "Kampala Kids Clinic", "admin@kkclinic.example", "UG", 0, adminPolicy("pending", 0, 0)),
+];
+
+const adminRoutes: Record<string, unknown> = {
+  "GET /admin/overview": {
+    workspaces: 4, calls: 351, bookings: 88, customers: 246, newDemoRequests: 3, invitedDemoRequests: 2, activatedPilots: 4,
+    pendingApprovals: 1,
+    spendWatch: [adminWorkspaces[0], adminWorkspaces[1], adminWorkspaces[2]].map((item) => ({
+      tenantId: item.id, businessName: item.businessName, currency: item.pilotPolicy.currency, monthlyBudget: item.pilotPolicy.monthlyBudget,
+      spentThisMonth: item.pilotPolicy.spentThisMonth, percentUsed: Math.floor((item.pilotPolicy.spentThisMonth / item.pilotPolicy.monthlyBudget) * 100),
+      capReached: item.pilotPolicy.capReached, otherCurrencySpend: item.pilotPolicy.otherCurrencySpend,
+    })),
+  },
+  "GET /admin/workspaces": { workspaces: adminWorkspaces, total: adminWorkspaces.length, page: 0, pageSize: 25 },
+};
+
+const adminAudit = [
+  ["pilot.provisioning_policy.updated", "workspace", "ws-bright", "Bright Smile Dental", "Monthly cap USD 30.00 → USD 50.00", 2],
+  ["workspace.extra_allowance.updated", "workspace", "ws-coast", "Coast Physio", "Extra minutes 0 → 120: pilot extended for a clinic open day", 20],
+  ["pilot.provisioning_policy.updated", "workspace", "ws-bright", "Bright Smile Dental", "Status pending → approved; Monthly cap USD 0.00 → USD 30.00; Phone numbers allowed; Live calling allowed; SMS allowed", 26],
+  ["demo.invitation.issued", "demo_request", "dr-1", "Kampala Kids Clinic", "Pilot invitation issued", 30],
+  ["reliability.drill.started", "reliability_drill", "drill-7", null, "Monthly failover drill started", 50],
+].map(([action, resourceType, resourceId, resourceLabel, summary, hoursAgo], index) => ({
+  id: `audit-${index}`, actorEmail: "ops@sauti.uk", action, resourceType, resourceId, resourceLabel, summary, createdAt: iso(now - Number(hoursAgo) * 3_600_000),
+}));
+
+const auditAreas: Record<string, string> = {
+  invitations: "demo.", approvals: "pilot.provisioning_policy.", readiness: "pilot.readiness", allowances: "workspace.", reliability: "reliability.", launch: "platform.launch",
+};
+
+function adminPreview(clean: string, verb: string, query: URLSearchParams) {
+  const exact = adminRoutes[`${verb} ${clean}`];
+  if (exact !== undefined) return structuredClone(exact);
+  if (clean === "/admin/audit" && verb === "GET") {
+    const workspace = query.get("workspaceId");
+    const prefix = auditAreas[query.get("area") ?? ""];
+    const events = adminAudit.filter((event) => (!workspace || event.resourceId === workspace) && (!prefix || String(event.action).startsWith(prefix)));
+    return { events, total: events.length, page: 0, pageSize: 50 };
+  }
+  const readiness = clean.match(/^\/admin\/workspaces\/([^/]+)\/readiness$/);
+  if (readiness && verb === "GET") {
+    return { checks: [{ key: "number", label: "Phone number connected", status: "ready", required: true, detail: "One number on the front-desk agent" }],
+      completedChecks: 1, blockingChecks: 0, launchApproved: false, readyForLaunch: false, supportContactName: null, supportContactEmail: null,
+      supportContactPhone: null, launchNotes: null, approvedBy: null, approvedAt: null };
+  }
+  const workspace = clean.match(/^\/admin\/workspaces\/([^/]+)$/);
+  if (workspace && verb === "GET") return structuredClone(adminWorkspaces.find((item) => item.id === workspace[1]) ?? null);
+  return undefined;
+}
+
 /** Resolve a console API call against the sample data. */
 export function previewResponse(path: string, method = "GET", body?: BodyInit | null): unknown {
   const clean = withoutQuery(path);
   const verb = method.toUpperCase();
+  if (clean.startsWith("/admin/")) {
+    const answer = adminPreview(clean, verb, new URLSearchParams(path.split("?")[1] ?? ""));
+    if (answer !== undefined) return answer;
+  }
   if (clean === "/integration-deliveries" && verb === "GET") {
     const callId = new URLSearchParams(path.split("?")[1] ?? "").get("callId");
     const all = structuredClone(routes["GET /integration-deliveries"]) as Array<{ callId: string }>;

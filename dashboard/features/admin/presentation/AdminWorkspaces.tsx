@@ -5,6 +5,8 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { Bot, CalendarCheck, CheckCircle2, Clock3, CircleAlert, ClipboardCheck, LoaderCircle, MinusCircle, PhoneCall, Save, Search, ShieldCheck, Users, X } from "lucide-react";
 import { configureAdminPilotPolicy, setAdminExtraAllowance, getAdminPilotReadiness, getAdminWorkspace, getAdminWorkspaces, updateAdminPilotReadiness } from "@/lib/api/admin";
 import type { AdminPilotReadiness, AdminWorkspace } from "@/types/api";
+import Link from "next/link";
+import { capTone, formatMoney, otherCurrencyText, percentOfCap } from "@/features/admin/domain/spend";
 import styles from "./AdminDirectory.module.css";
 
 export function AdminWorkspaces() {
@@ -45,7 +47,7 @@ export function AdminWorkspaces() {
       {workspaces.map((workspace) => <button key={workspace.id} onClick={() => void open(workspace)} type="button">
         <span className={styles.avatar}>{workspace.businessName.slice(0, 1).toUpperCase()}</span>
         <span className={styles.primary}><strong>{workspace.businessName}</strong><small>{workspace.email} · {workspace.countryCode}</small></span>
-        <span><small>PLAN</small><strong>{workspace.plan}</strong></span><span><small>CALLS</small><strong>{workspace.calls}</strong></span><span className={`${styles.status} ${styles[workspace.status] ?? ""}`}>{workspace.status}</span>
+        <span><small>PLAN</small><strong>{workspace.plan}</strong></span><span><small>CALLS</small><strong>{workspace.calls}</strong></span><span><small>SPEND THIS MONTH</small><strong className={[styles.spendValue, capClass(workspace)].filter(Boolean).join(" ")}>{capSummary(workspace)}</strong></span><span className={`${styles.status} ${styles[workspace.status] ?? ""}`}>{workspace.status}</span>
       </button>)}
       {!workspaces.length && <div className={styles.empty}>No workspaces match this search.</div>}
     </section>}
@@ -63,7 +65,6 @@ function WorkspaceDetail({ workspace, readiness, onClose, onSaved, onReadinessSa
   const stats = [["Agents", workspace.agents, Bot], ["Customers", workspace.customers, Users], ["Calls", workspace.calls, PhoneCall], ["Bookings", workspace.bookings, CalendarCheck]] as const;
   const policy = workspace.pilotPolicy;
   const [status, setStatus] = useState(policy?.status ?? "pending");
-  const [currency, setCurrency] = useState(policy?.currency ?? "USD");
   const [budget, setBudget] = useState(String(policy?.monthlyBudget ?? 0));
   const [phoneNumbers, setPhoneNumbers] = useState(policy?.phoneNumbersApproved ?? false);
   const [liveCalling, setLiveCalling] = useState(policy?.liveCallingApproved ?? false);
@@ -99,7 +100,7 @@ function WorkspaceDetail({ workspace, readiness, onClose, onSaved, onReadinessSa
   async function savePolicy() {
     setSaving(true); setPolicyError("");
     try {
-      onSaved(await configureAdminPilotPolicy(workspace.id, { status, currency, monthlyBudget: Number(budget), phoneNumbersApproved: phoneNumbers, liveCallingApproved: liveCalling, smsApproved: sms, whatsappApproved: whatsapp, notes }));
+      onSaved(await configureAdminPilotPolicy(workspace.id, { status, currency: "USD", monthlyBudget: Number(budget), phoneNumbersApproved: phoneNumbers, liveCallingApproved: liveCalling, smsApproved: sms, whatsappApproved: whatsapp, notes }));
       const refreshed = await getAdminPilotReadiness(workspace.id);
       onReadinessSaved(refreshed); setLaunchApproved(refreshed.launchApproved);
     }
@@ -133,7 +134,7 @@ function WorkspaceDetail({ workspace, readiness, onClose, onSaved, onReadinessSa
         </div>
         <button disabled={extraSaving || !extraReason.trim() || !extraValid} onClick={() => void saveExtraAllowance()} type="button">{extraSaving ? <LoaderCircle className={styles.spin} size={16}/> : <Save size={16}/>}Save extra allowance</button>
       </section>
-      <section className={styles.policyEditor}><h3><ShieldCheck size={17}/>Pilot provider approvals</h3><p>Paid provider operations stay blocked until this policy explicitly approves them.</p>{policyError && <div className={styles.error} role="alert">{policyError}</div>}<div className={styles.policyGrid}><label>Status<Select ariaLabel="Approval status" value={status} onValueChange={setStatus} options={[{ value: "pending", label: "Pending" }, { value: "approved", label: "Approved" }, { value: "suspended", label: "Suspended" }]} /></label><label>Monthly budget<div className={styles.moneyInput}><input aria-label="Pilot budget currency" maxLength={3} value={currency} onChange={(event) => setCurrency(event.target.value.toUpperCase())}/><input aria-label="Monthly pilot budget" min="0" step="0.01" type="number" value={budget} onChange={(event) => setBudget(event.target.value)}/></div></label></div><div className={styles.capabilities}>{[["Phone numbers", phoneNumbers, setPhoneNumbers], ["Live calling", liveCalling, setLiveCalling], ["SMS", sms, setSms], ["WhatsApp", whatsapp, setWhatsapp]].map(([label, checked, setter]) => <label key={String(label)}><input checked={Boolean(checked)} onChange={(event) => (setter as (value: boolean) => void)(event.target.checked)} type="checkbox"/>{String(label)}</label>)}</div><label className={styles.policyNotes}>Internal approval notes<textarea value={notes} onChange={(event) => setNotes(event.target.value)}/></label><button disabled={saving || !currency.match(/^[A-Z]{3}$/) || !Number.isFinite(Number(budget)) || Number(budget) < 0} onClick={() => void savePolicy()} type="button">{saving ? <LoaderCircle className={styles.spin} size={16}/> : <Save size={16}/>}Save approval policy</button>{policy?.approvedBy && <small>Last approved by {policy.approvedBy}{policy.approvedAt ? ` · ${new Date(policy.approvedAt).toLocaleString()}` : ""}</small>}</section>
+      <section className={styles.policyEditor}><h3><ShieldCheck size={17}/>Approvals and spending cap</h3><p>Phone numbers, calls, SMS and WhatsApp stay blocked until they are approved here and a monthly cap is set. Once this month’s spend reaches the cap, new calls and messages are refused until the 1st or until the cap is raised. A call already under way is not cut off. The business and Sauti’s admins are emailed at 80% and when the cap is reached.</p>{policy && <SpendMeter policy={policy}/>}{policyError && <div className={styles.error} role="alert">{policyError}</div>}<div className={styles.policyGrid}><label>Status<Select ariaLabel="Approval status" value={status} onValueChange={setStatus} options={[{ value: "pending", label: "Pending" }, { value: "approved", label: "Approved" }, { value: "suspended", label: "Suspended" }]} /></label><label>Monthly spending cap<div className={styles.moneyInput}><span className={styles.currencyTag} aria-label="Spending caps are in US dollars">USD</span><input aria-label="Monthly spending cap" min="0" step="0.01" type="number" value={budget} onChange={(event) => setBudget(event.target.value)}/></div></label></div><div className={styles.capabilities}>{[["Phone numbers", phoneNumbers, setPhoneNumbers], ["Live calling", liveCalling, setLiveCalling], ["SMS", sms, setSms], ["WhatsApp", whatsapp, setWhatsapp]].map(([label, checked, setter]) => <label key={String(label)}><input checked={Boolean(checked)} onChange={(event) => (setter as (value: boolean) => void)(event.target.checked)} type="checkbox"/>{String(label)}</label>)}</div><small className={styles.policyHint}>WhatsApp is an on/off approval only: each business pays Meta through its own WhatsApp account, so those messages don’t count toward this cap.</small>{policy && policy.currency !== "USD" && <div className={styles.policyWarning}>This cap was set in {policy.currency}. Caps are now in USD, the currency Telnyx bills in, so saving changes it to USD {Number(budget || 0).toFixed(2)}.</div>}<label className={styles.policyNotes}>Internal approval notes<textarea value={notes} onChange={(event) => setNotes(event.target.value)}/></label><button disabled={saving || !Number.isFinite(Number(budget)) || Number(budget) < 0} onClick={() => void savePolicy()} type="button">{saving ? <LoaderCircle className={styles.spin} size={16}/> : <Save size={16}/>}Save approval policy</button>{policy?.approvedBy && <small>Last approved by {policy.approvedBy}{policy.approvedAt ? ` · ${new Date(policy.approvedAt).toLocaleString()}` : ""}</small>}<Link className={styles.auditLink} href={`/admin/audit?workspace=${workspace.id}`}>See this workspace’s change history</Link></section>
       <section className={styles.readinessEditor}>
         <div className={styles.readinessHeading}><div><h3><ClipboardCheck size={17}/>Pilot readiness</h3><p>{readiness.blockingChecks ? `${readiness.blockingChecks} required checks remain` : "All required checks are complete"}</p></div><span className={readiness.readyForLaunch ? styles.readyBadge : styles.reviewBadge}>{readiness.readyForLaunch ? "Launch ready" : "In review"}</span></div>
         <div className={styles.readinessChecks}>{readiness.checks.map((check) => { const Icon = check.status === "ready" ? CheckCircle2 : check.status === "not_required" ? MinusCircle : CircleAlert; return <article className={styles[check.status] ?? ""} key={check.key}><Icon size={18}/><div><strong>{check.label}</strong><small>{check.detail}</small></div></article>; })}</div>
@@ -146,4 +147,34 @@ function WorkspaceDetail({ workspace, readiness, onClose, onSaved, onReadinessSa
       </section>
     </aside>
   </div>;
+}
+
+type Policy = NonNullable<AdminWorkspace["pilotPolicy"]>;
+
+/** This month's spend against the cap, and spend the cap can't count because it is in another currency. */
+function SpendMeter({ policy }: { policy: Policy }) {
+  const tone = capTone(policy.spentThisMonth, policy.monthlyBudget);
+  const percent = percentOfCap(policy.spentThisMonth, policy.monthlyBudget);
+  const other = otherCurrencyText(policy.otherCurrencySpend);
+  return <div className={`${styles.spendMeter} ${styles[tone]}`}>
+    <div><strong>{formatMoney(policy.currency, policy.spentThisMonth)}</strong><span>{policy.monthlyBudget > 0 ? `spent this month of ${formatMoney(policy.currency, policy.monthlyBudget)}` : "spent this month · no cap set"}</span></div>
+    {policy.monthlyBudget > 0 && <div className={styles.meterTrack} role="meter" aria-label="Share of the monthly cap spent" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(percent, 100)}><i style={{ width: `${Math.min(percent, 100)}%` }}/></div>}
+    {tone === "reached" && <p>Cap reached: new calls, messages and number purchases are refused.</p>}
+    {other && <p>Also spent {other} this month. This cap is in {policy.currency}, so it can’t count that.</p>}
+  </div>;
+}
+
+function capSummary(workspace: AdminWorkspace) {
+  const policy = workspace.pilotPolicy;
+  if (!policy) return "No cap";
+  if (policy.status !== "approved") return policy.status === "suspended" ? "Suspended" : "Awaiting approval";
+  if (policy.monthlyBudget <= 0) return "No cap set";
+  return `${percentOfCap(policy.spentThisMonth, policy.monthlyBudget)}% of ${formatMoney(policy.currency, policy.monthlyBudget)}`;
+}
+
+function capClass(workspace: AdminWorkspace) {
+  const policy = workspace.pilotPolicy;
+  if (!policy || policy.status !== "approved") return undefined;
+  const tone = capTone(policy.spentThisMonth, policy.monthlyBudget);
+  return tone === "calm" ? undefined : styles[tone === "reached" ? "capReachedText" : "capNearText"];
 }

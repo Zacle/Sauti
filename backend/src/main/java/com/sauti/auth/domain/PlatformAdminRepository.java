@@ -1,5 +1,6 @@
 package com.sauti.auth.domain;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -10,6 +11,8 @@ public interface PlatformAdminRepository {
     Optional<PlatformAdmin> findById(UUID userId);
 
     boolean existsById(UUID userId);
+
+    List<PlatformAdmin> findAll();
 
     void deleteById(UUID userId);
 }

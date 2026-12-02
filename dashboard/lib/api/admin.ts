@@ -63,8 +63,13 @@ export function updateDemoRequestOperations(requestId: string, assignedTo: strin
   });
 }
 
-export function getAdminAudit(page = 0, pageSize = 50) {
-  return apiRequest<AdminAuditPage>(`/admin/audit?page=${page}&pageSize=${pageSize}`);
+export type AdminAuditArea = "invitations" | "approvals" | "readiness" | "allowances" | "reliability" | "launch";
+
+export function getAdminAudit(filters: { workspaceId?: string; area?: AdminAuditArea | ""; page?: number; pageSize?: number } = {}) {
+  const params = new URLSearchParams({ page: String(filters.page ?? 0), pageSize: String(filters.pageSize ?? 50) });
+  if (filters.workspaceId) params.set("workspaceId", filters.workspaceId);
+  if (filters.area) params.set("area", filters.area);
+  return apiRequest<AdminAuditPage>(`/admin/audit?${params.toString()}`);
 }
 
 export function getAdminWorkspaces(query = "", page = 0, pageSize = 25) {
