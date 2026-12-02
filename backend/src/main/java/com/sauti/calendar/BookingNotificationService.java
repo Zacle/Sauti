@@ -97,6 +97,13 @@ public class BookingNotificationService {
         try {
             var booking = bookingRepository.findById(event.bookingId()).orElse(null);
             if (booking == null) return;
+            // The team already knows about changes it made itself; a caller's change goes to the bell too.
+            if (event.byCaller() && booking.getTenant().isConsoleBookingNotificationsEnabled()
+                    && booking.getAgent().getBookingNotificationChannels().contains("dashboard")) {
+                workspaceNotificationService.bookingChangedByCaller(booking.getId(),
+                        event.status() == BookingEmailStatus.CANCELLED, event.previousAppointmentAt());
+                dashboardEventPublisher.notificationCreated(booking.getTenant().getId());
+            }
             sendBookingEmail(
                     booking,
                     event.status(),
@@ -306,10 +313,17 @@ public class BookingNotificationService {
 
     public record BookingCreatedEvent(UUID bookingId) { }
 
+    /** {@code byCaller}: the caller made the change through the agent, rather than the team in the console. */
     public record BookingStatusChangedEvent(
             UUID bookingId,
             BookingEmailStatus status,
             OffsetDateTime previousAppointmentAt,
-            OffsetDateTime statusChangedAt
-    ) { }
+            OffsetDateTime statusChangedAt,
+            boolean byCaller
+    ) {
+        public BookingStatusChangedEvent(UUID bookingId, BookingEmailStatus status,
+                                         OffsetDateTime previousAppointmentAt, OffsetDateTime statusChangedAt) {
+            this(bookingId, status, previousAppointmentAt, statusChangedAt, false);
+        }
+    }
 }

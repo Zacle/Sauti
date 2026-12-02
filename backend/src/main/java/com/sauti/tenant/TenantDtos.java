@@ -123,19 +123,42 @@ public final class TenantDtos {
         }
     }
 
+    /** The call alert fields are optional: a client that leaves one out keeps its current value. */
     public record WorkspaceNotificationPreferencesRequest(
             boolean consoleBookingNotificationsEnabled,
-            boolean emailBookingNotificationsEnabled
-    ) { }
+            boolean emailBookingNotificationsEnabled,
+            Boolean consoleMissedCallAlertsEnabled,
+            Boolean emailMissedCallAlertsEnabled,
+            Boolean consoleTransferAlertsEnabled,
+            Boolean emailTransferAlertsEnabled,
+            Boolean consoleAfterHoursAlertsEnabled
+    ) {
+        public WorkspaceNotificationPreferencesRequest(boolean consoleBookingNotificationsEnabled,
+                                                       boolean emailBookingNotificationsEnabled) {
+            this(consoleBookingNotificationsEnabled, emailBookingNotificationsEnabled, null, null, null, null, null);
+        }
+    }
 
     public record WorkspaceNotificationPreferencesResponse(
             boolean consoleBookingNotificationsEnabled,
-            boolean emailBookingNotificationsEnabled
+            boolean emailBookingNotificationsEnabled,
+            boolean consoleMissedCallAlertsEnabled,
+            boolean emailMissedCallAlertsEnabled,
+            boolean consoleTransferAlertsEnabled,
+            boolean emailTransferAlertsEnabled,
+            boolean consoleAfterHoursAlertsEnabled,
+            String alertEmail
     ) {
         public static WorkspaceNotificationPreferencesResponse from(Tenant tenant) {
             return new WorkspaceNotificationPreferencesResponse(
                     tenant.isConsoleBookingNotificationsEnabled(),
-                    tenant.isEmailBookingNotificationsEnabled()
+                    tenant.isEmailBookingNotificationsEnabled(),
+                    tenant.isConsoleMissedCallAlertsEnabled(),
+                    tenant.isEmailMissedCallAlertsEnabled(),
+                    tenant.isConsoleTransferAlertsEnabled(),
+                    tenant.isEmailTransferAlertsEnabled(),
+                    tenant.isConsoleAfterHoursAlertsEnabled(),
+                    tenant.getEmail()
             );
         }
     }

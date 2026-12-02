@@ -79,4 +79,23 @@ class WorkspaceNotificationServiceTest {
                 .containsEntry("calendarSyncStatus", "pending_owner_action")
                 .containsEntry("calendarSyncError", "Calendar connection is missing or no longer authorized");
     }
+    @Test
+    void aCallerCancellationIsWorthAGlanceInTheBell() {
+        var repository = mock(WorkspaceNotificationRepository.class);
+        var bookingRepository = mock(BookingRepository.class);
+        var tenant = new Tenant("Studio", "owner@example.com", "KE");
+        var agent = new Agent(tenant, "Amina", "Greeting", "Prompt");
+        var booking = new Booking(tenant, agent, null, "Zachary Nji", "+201115753441", null,
+                "Consultation", OffsetDateTime.now().plusDays(2), 45, "{}");
+        when(bookingRepository.findById(booking.getId())).thenReturn(Optional.of(booking));
+        when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var notification = new WorkspaceNotificationService(repository, bookingRepository, new ObjectMapper())
+                .bookingChangedByCaller(booking.getId(), true, null);
+
+        assertThat(notification.getType()).isEqualTo("booking.cancelled");
+        assertThat(notification.getTitle()).isEqualTo("Booking cancelled");
+        assertThat(notification.getMessage()).isEqualTo("Zachary Nji cancelled Consultation on a call.");
+        assertThat(notification.getHref()).isEqualTo("/bookings");
+    }
 }

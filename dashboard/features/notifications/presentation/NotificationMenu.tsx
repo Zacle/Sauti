@@ -4,11 +4,12 @@ import styles from "./NotificationMenu.module.css";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { formatDistanceToNow } from "date-fns";
-import { Bell, CalendarCheck2, CalendarClock, Check, CheckCheck, Gauge, LoaderCircle, Unplug, X } from "lucide-react";
+import { Bell, CalendarCheck2, CalendarClock, CalendarX2, Check, CheckCheck, Gauge, LoaderCircle, MoonStar, PhoneForwarded, PhoneMissed, Unplug, X, type LucideIcon } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { createDashboardSocketTicket, listNotifications, markAllNotificationsRead, markNotificationRead } from "@/lib/api/notifications";
 import type { WorkspaceNotification } from "@/types/api";
 import { isPreviewMode } from "@/lib/preview/mode";
+import { describeNotification, type NotificationLook } from "../domain/notification-kinds";
 
 export function NotificationMenu() {
   const { session } = useAuth();
@@ -47,7 +48,7 @@ export function NotificationMenu() {
       socket.onmessage = (message) => {
         try {
           const event = JSON.parse(message.data) as { type?: string };
-          if (event.type === "booking.created") window.setTimeout(() => void refresh(true), 150);
+          if (event.type === "booking.created" || event.type === "notification.created") window.setTimeout(() => void refresh(true), 150);
         } catch {
           // Ignore unrelated or malformed dashboard events; polling remains the fallback.
         }
@@ -130,12 +131,12 @@ export function NotificationMenu() {
           </header>
           <div className={styles.summary}>
             <span>{unreadCount ? `${unreadCount} unread` : "You're all caught up"}</span>
-            <Link href="/bookings" onClick={() => setOpen(false)}>View bookings</Link>
+            <Link href="/settings?tab=notifications" onClick={() => setOpen(false)}>Notification settings</Link>
           </div>
           <div className={styles.list}>
             {loading ? <div className={styles.state}><LoaderCircle className={styles.spin} size={22} /><span>Loading notifications…</span></div>
               : error ? <div className={styles.state}><span>{error}</span><button onClick={() => void refresh()} type="button">Try again</button></div>
-                : notifications.length === 0 ? <div className={styles.empty}><span><Bell size={22} /></span><strong>No notifications yet</strong><p>New bookings, follow-up requests and usage warnings will appear here.</p></div>
+                : notifications.length === 0 ? <div className={styles.empty}><span><Bell size={22} /></span><strong>No notifications yet</strong><p>New bookings, missed calls, transfers that didn&apos;t connect and usage warnings will appear here.</p></div>
                   : notifications.map((notification) => <NotificationRow key={notification.id} notification={notification} onRead={read} onClose={() => setOpen(false)} />)}
           </div>
         </section>
@@ -146,13 +147,8 @@ export function NotificationMenu() {
 
 function NotificationRow({ notification, onRead, onClose }: { notification: WorkspaceNotification; onRead: (notification: WorkspaceNotification) => Promise<void>; onClose: () => void }) {
   const unread = !notification.readAt;
-  const billing = notification.type.startsWith("billing.");
-  const integration = notification.type.startsWith("integration.");
-  const actionRequired = integration
-    || notification.type === "booking.follow_up_required"
-    || notification.type === "booking.calendar_sync_failed"
-    || notification.type === "billing.minutes_used_up"
-    || notification.type === "billing.messages_used_up";
+  const { look, actionRequired } = describeNotification(notification.type);
+  const Icon = ICONS[look];
   const appointmentAt = typeof notification.payload.appointmentAt === "string" ? notification.payload.appointmentAt : "";
   const reference = typeof notification.payload.bookingReference === "string" ? notification.payload.bookingReference : "";
   return (
@@ -161,7 +157,7 @@ function NotificationRow({ notification, onRead, onClose }: { notification: Work
       href={notification.href}
       onClick={() => { void onRead(notification); onClose(); }}
     >
-      <span className={`${styles.icon} ${actionRequired ? styles.warning : ""}`}>{billing ? <Gauge size={18} /> : integration ? <Unplug size={18} /> : actionRequired ? <CalendarClock size={18} /> : <CalendarCheck2 size={18} />}</span>
+      <span className={`${styles.icon} ${actionRequired ? styles.warning : ""}`}><Icon size={18} /></span>
       <span className={styles.copy}>
         <span><strong>{notification.title}</strong>{unread && <i aria-label="Unread" />}</span>
         <small>{notification.message}</small>
@@ -173,6 +169,11 @@ function NotificationRow({ notification, onRead, onClose }: { notification: Work
     </Link>
   );
 }
+
+const ICONS: Record<NotificationLook, LucideIcon> = {
+  usage: Gauge, delivery: Unplug, missed_call: PhoneMissed, transfer: PhoneForwarded, after_hours: MoonStar,
+  calendar_problem: CalendarClock, rescheduled: CalendarClock, cancelled: CalendarX2, booking: CalendarCheck2,
+};
 
 function formatBookingDate(value: string) {
   const date = new Date(value);

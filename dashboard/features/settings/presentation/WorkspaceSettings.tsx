@@ -6,12 +6,12 @@ import { Switch } from "@/components/ui/primitives";
 import { useEffect, useState, type ReactNode } from "react";
 import { Select as UiSelect } from "@/components/ui/select";
 import { AppearanceSettings } from "@/components/ui/theme-controls";
-import { Store, BadgeCheck, Bell, History, LogOut, Users, Building2, Check, ChevronRight, Clock3, Code2, CreditCard, FileText, Globe2, Headphones, KeyRound, Link2, LoaderCircle, LockKeyhole, Mail, Palette, Plug, Save, ShieldCheck, Trash2, UserRound } from "lucide-react";
+import { MoonStar, PhoneForwarded, PhoneMissed, Store, BadgeCheck, Bell, History, LogOut, Users, Building2, Check, ChevronRight, Clock3, Code2, CreditCard, FileText, Globe2, Headphones, KeyRound, Link2, LoaderCircle, LockKeyhole, Mail, Palette, Plug, Save, ShieldCheck, Trash2, UserRound } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { listAgents } from "@/lib/api/agents";
 import { getIntegrationConnections } from "@/lib/api/integrations";
 import { authApi } from "@/lib/api/auth";
-import { loadPrivacyRetention, loadWorkspaceCallDefaults, loadWorkspaceNotificationPreferences, loadWorkspaceProfile, loadWorkspaceWebhook, savePrivacyRetention, saveWorkspaceCallDefaults, saveWorkspaceNotificationPreferences, saveWorkspaceProfile, saveWorkspaceWebhook } from "@/lib/api/tenant";
+import { loadPrivacyRetention, loadWorkspaceCallDefaults, loadWorkspaceNotificationPreferences, loadWorkspaceProfile, loadWorkspaceWebhook, savePrivacyRetention, saveWorkspaceCallDefaults, saveWorkspaceNotificationPreferences, saveWorkspaceProfile, saveWorkspaceWebhook, type WorkspaceNotificationPreferences } from "@/lib/api/tenant";
 import type { Tenant } from "@/types/api";
 import { renameActiveWorkspace } from "@/lib/session";
 import { MembersSection } from "./MembersSection";
@@ -42,7 +42,7 @@ export function WorkspaceSettings() {
   const [businessName, setBusinessName] = useState(""), [workspaceTimezone, setWorkspaceTimezone] = useState("UTC");
   const [bookingDuration, setBookingDuration] = useState(60), [savedProfile, setSavedProfile] = useState("");
   const [saveTranscript, setSaveTranscript] = useState(true), [recordCalls, setRecordCalls] = useState(false), [bargeInSensitivity, setBargeInSensitivity] = useState(.7);
-  const [consoleBookingNotifications, setConsoleBookingNotifications] = useState(true), [emailBookingNotifications, setEmailBookingNotifications] = useState(true);
+  const [notificationPrefs, setNotificationPrefs] = useState<WorkspaceNotificationPreferences>(defaultNotificationPrefs);
   const [saving, setSaving] = useState<"profile" | "calls" | "notifications" | "privacy" | "webhook" | "">(""), [message, setMessage] = useState(""), [error, setError] = useState("");
 
   useEffect(() => {
@@ -52,7 +52,7 @@ export function WorkspaceSettings() {
       setBusinessName(profile.businessName); setWorkspaceTimezone(profile.timezone); setBookingDuration(profile.defaultBookingDurationMinutes);
       setSavedProfile(profileKey(profile.businessName, profile.timezone, profile.defaultBookingDurationMinutes));
       setSaveTranscript(calls.saveTranscript); setRecordCalls(calls.recordCalls); setBargeInSensitivity(calls.bargeInSensitivity);
-      setConsoleBookingNotifications(notifications.consoleBookingNotificationsEnabled); setEmailBookingNotifications(notifications.emailBookingNotificationsEnabled);
+      setNotificationPrefs({ ...defaultNotificationPrefs, ...notifications });
     }).catch((caught) => setError(messageFrom(caught, "Unable to load workspace settings."))).finally(() => setLoading(false));
     void Promise.allSettled([listAgents(), getIntegrationConnections()]).then(([agents, connections]) => {
       if (agents.status === "fulfilled") setAgentCount(agents.value.length);
@@ -90,9 +90,9 @@ export function WorkspaceSettings() {
   async function saveNotifications() {
     setSaving("notifications"); setError(""); setMessage("");
     try {
-      const settings = await saveWorkspaceNotificationPreferences({ consoleBookingNotificationsEnabled: consoleBookingNotifications, emailBookingNotificationsEnabled: emailBookingNotifications });
-      setConsoleBookingNotifications(settings.consoleBookingNotificationsEnabled); setEmailBookingNotifications(settings.emailBookingNotificationsEnabled);
-      setMessage("Notification preferences saved and will apply to new booking events.");
+      const settings = await saveWorkspaceNotificationPreferences(withoutAlertEmail(notificationPrefs));
+      setNotificationPrefs((current) => ({ ...defaultNotificationPrefs, ...settings, alertEmail: settings.alertEmail ?? current.alertEmail }));
+      setMessage("Notification settings saved. They apply to new bookings and calls.");
     } catch (caught) { setError(messageFrom(caught, "Unable to save notification preferences.")); } finally { setSaving(""); }
   }
   async function saveWebhook() {
@@ -118,7 +118,7 @@ export function WorkspaceSettings() {
       {active === "activity" && <ActivitySection/>}
       {active === "appearance" && <section className={styles.panel}><div className={styles.panelHeader}><div><h2>Appearance</h2><p>Choose how the console looks to you. Changes apply instantly.</p></div></div><div className="p-5"><AppearanceSettings/></div></section>}
       {active === "calls" && <CallsSection agentCount={agentCount} bargeInSensitivity={bargeInSensitivity} recordCalls={recordCalls} saveTranscript={saveTranscript} saving={saving === "calls"} setBargeInSensitivity={setBargeInSensitivity} setRecordCalls={setRecordCalls} setSaveTranscript={setSaveTranscript} save={saveCalls}/>}
-      {active === "notifications" && <NotificationsSection connectionCount={connectionCount} consoleEnabled={consoleBookingNotifications} emailEnabled={emailBookingNotifications} saving={saving === "notifications"} setConsoleEnabled={setConsoleBookingNotifications} setEmailEnabled={setEmailBookingNotifications} save={saveNotifications}/>}
+      {active === "notifications" && <NotificationsSection prefs={notificationPrefs} saving={saving === "notifications"} update={(patch) => setNotificationPrefs((current) => ({ ...current, ...patch }))} save={saveNotifications}/>}
       {active === "privacy" && <><PrivacySection acknowledged={acknowledged} conversationDays={conversationDays} recordingDays={recordingDays} recordingEnabled={recordingEnabled} recordingOptions={recordingOptions} saving={saving === "privacy"} setAcknowledged={setAcknowledged} setConversationDays={(next) => { setConversationDays(next); if (recordingDays > next) setRecordingDays(Math.max(...[7, 30, 90].filter((days) => days <= next))); }} setRecordingDays={setRecordingDays} save={savePrivacy}/><WorkspaceExportPanel/></>}
       {active === "security" && <><YourNameSection/><SecuritySection email={session?.account.email ?? ""}/><SignOutEverywhere/><RecentAccountActivity/><DeleteAccountPanel/></>}
       {active === "developer" && <><DeveloperSection secretConfigured={secretConfigured} saving={saving === "webhook"} webhookSecret={webhookSecret} webhookUrl={webhookUrl} setWebhookSecret={setWebhookSecret} setWebhookUrl={setWebhookUrl} save={saveWebhook}/><ApiKeysPanel/></>}
@@ -156,7 +156,41 @@ function GeneralSection(props: {
   </section>;
 }
 function CallsSection(props: { agentCount: number | null; saveTranscript: boolean; recordCalls: boolean; bargeInSensitivity: number; saving: boolean; setSaveTranscript: (value: boolean) => void; setRecordCalls: (value: boolean) => void; setBargeInSensitivity: (value: number) => void; save: () => Promise<void> }) { return <section className={styles.panel}><div className={styles.panelHeader}><div><h2>Calls & AI defaults</h2><p>Choose the starting behavior used whenever someone creates a new agent.</p></div><span className={styles.statusNeutral}>{props.agentCount === null ? "Workspace defaults" : `${props.agentCount} existing agent${props.agentCount === 1 ? "" : "s"} unchanged`}</span></div><div className={styles.settingRows}><SettingRow icon={<FileText size={19}/>} title="Save call transcripts" detail="Keep transcripts for review, analytics, and customer follow-up on newly created agents."><ModernSwitch checked={props.saveTranscript} label="Save call transcripts" onChange={props.setSaveTranscript}/></SettingRow><SettingRow icon={<Headphones size={19}/>} title="Record calls" detail="Enable recording by default for new agents. Caller notice and local consent rules still apply."><ModernSwitch checked={props.recordCalls} label="Record calls by default" onChange={props.setRecordCalls}/></SettingRow><SettingRow icon={<Bell size={19}/>} title="Interruption sensitivity" detail="How quickly a new agent yields when the caller starts speaking."><SettingsStringSelect ariaLabel="Default interruption sensitivity" options={[{value:"0.45",label:"Patient"},{value:"0.70",label:"Balanced"},{value:"0.90",label:"Responsive"}]} value={props.bargeInSensitivity.toFixed(2)} onValueChange={(value) => props.setBargeInSensitivity(Number(value))}/></SettingRow></div><div className={styles.explainer}><ShieldCheck size={18}/><p>These are creation defaults. Existing live agents keep their current behavior so a workspace edit cannot unexpectedly change active calls.</p></div><ActionBar note="Saved values are loaded automatically in the new-agent setup."><Button size="xs" disabled={props.saving} onClick={() => void props.save()} type="button">{props.saving ? <LoaderCircle className={styles.spin} size={17}/> : <Save size={17}/>} {props.saving ? "Saving…" : "Save call defaults"}</Button></ActionBar></section>; }
-function NotificationsSection(props: { connectionCount: number | null; consoleEnabled: boolean; emailEnabled: boolean; saving: boolean; setConsoleEnabled: (value: boolean) => void; setEmailEnabled: (value: boolean) => void; save: () => Promise<void> }) { return <section className={styles.panel}><div className={styles.panelHeader}><div><h2>Notifications</h2><p>Control which owner alerts Sauti creates when booking activity happens.</p></div><span className={styles.statusNeutral}>{props.connectionCount === null ? "Provider status unavailable" : `${props.connectionCount} connected provider${props.connectionCount === 1 ? "" : "s"}`}</span></div><div className={styles.settingRows}><SettingRow icon={<Bell size={19}/>} title="Console booking alerts" detail="Create notifications in the Sauti notification centre for booking confirmations and follow-up."><ModernSwitch checked={props.consoleEnabled} label="Console booking notifications" onChange={props.setConsoleEnabled}/></SettingRow><SettingRow icon={<Mail size={19}/>} title="Booking emails" detail="Email the configured agent recipient, or the workspace owner when no recipient is set."><ModernSwitch checked={props.emailEnabled} label="Booking email notifications" onChange={props.setEmailEnabled}/></SettingRow></div><div className={styles.explainer}><ShieldCheck size={18}/><p>Calendar synchronization failures always create a console alert because they require owner action. Customer SMS and WhatsApp confirmations remain controlled by the agent and connected provider.</p></div><ActionBar note="These workspace switches gate notification channels selected on each agent."><Button size="xs" disabled={props.saving} onClick={() => void props.save()} type="button">{props.saving ? <LoaderCircle className={styles.spin} size={17}/> : <Save size={17}/>} {props.saving ? "Saving…" : "Save notifications"}</Button></ActionBar></section>; }
+const defaultNotificationPrefs: WorkspaceNotificationPreferences = {
+  consoleBookingNotificationsEnabled: true, emailBookingNotificationsEnabled: true,
+  consoleMissedCallAlertsEnabled: true, emailMissedCallAlertsEnabled: true,
+  consoleTransferAlertsEnabled: true, emailTransferAlertsEnabled: true,
+  consoleAfterHoursAlertsEnabled: true, alertEmail: null,
+};
+function NotificationsSection({ prefs, saving, update, save }: { prefs: WorkspaceNotificationPreferences; saving: boolean; update: (patch: Partial<WorkspaceNotificationPreferences>) => void; save: () => Promise<void> }) {
+  return <section className={styles.panel}>
+    <div className={styles.panelHeader}><div><h2>Notifications</h2><p>Choose what Sauti tells your team about, in the console&apos;s notification bell and by email.</p></div><span className={styles.statusNeutral}>{prefs.alertEmail ? `Call alert emails go to ${prefs.alertEmail}` : "Owner email not set"}</span></div>
+    <GroupTitle title="Calls that need a person"/>
+    <div className={styles.settingRows}>
+      <SettingRow icon={<PhoneMissed size={19}/>} title="Missed calls" detail="A call Sauti couldn't answer, for example when calls are paused on your plan. If every call is turned away for the same reason, we email about it at most once a day."><ChannelSwitches name="Missed calls" console={prefs.consoleMissedCallAlertsEnabled} email={prefs.emailMissedCallAlertsEnabled} onConsole={(value) => update({ consoleMissedCallAlertsEnabled: value })} onEmail={(value) => update({ emailMissedCallAlertsEnabled: value })}/></SettingRow>
+      <SettingRow icon={<PhoneForwarded size={19}/>} title="Transfers that didn't connect" detail="A caller asked for a person and nobody picked up, so they should be called back."><ChannelSwitches name="Transfers that didn't connect" console={prefs.consoleTransferAlertsEnabled} email={prefs.emailTransferAlertsEnabled} onConsole={(value) => update({ consoleTransferAlertsEnabled: value })} onEmail={(value) => update({ emailTransferAlertsEnabled: value })}/></SettingRow>
+      <SettingRow icon={<MoonStar size={19}/>} title="After-hours calls" detail="A call outside opening hours that played your closed message or left a message. Shown in the console only."><ChannelSwitches name="After-hours calls" console={prefs.consoleAfterHoursAlertsEnabled} onConsole={(value) => update({ consoleAfterHoursAlertsEnabled: value })}/></SettingRow>
+    </div>
+    <GroupTitle title="Bookings"/>
+    <div className={styles.settingRows}>
+      <SettingRow icon={<Bell size={19}/>} title="Booking alerts in the console" detail="New bookings, and bookings a caller moved or cancelled on a call."><ModernSwitch checked={prefs.consoleBookingNotificationsEnabled} label="Booking alerts in the console" onChange={(value) => update({ consoleBookingNotificationsEnabled: value })}/></SettingRow>
+      <SettingRow icon={<Mail size={19}/>} title="Booking emails" detail="New, moved and cancelled bookings, sent to the agent's booking contact, or the owner email when none is set."><ModernSwitch checked={prefs.emailBookingNotificationsEnabled} label="Booking emails" onChange={(value) => update({ emailBookingNotificationsEnabled: value })}/></SettingRow>
+    </div>
+    <div className={styles.explainer}><ShieldCheck size={18}/><p>Calendar sync problems, usage warnings and failed after-call deliveries always appear in the console, because someone needs to act on them. Each agent also chooses its own booking channels, and customer SMS and WhatsApp confirmations are set on the agent.</p></div>
+    <ActionBar note="Changes apply to new bookings and calls."><Button size="xs" disabled={saving} onClick={() => void save()} type="button">{saving ? <LoaderCircle className={styles.spin} size={17}/> : <Save size={17}/>} {saving ? "Saving…" : "Save notifications"}</Button></ActionBar>
+  </section>;
+}
+function withoutAlertEmail(prefs: WorkspaceNotificationPreferences): Omit<WorkspaceNotificationPreferences, "alertEmail"> {
+  const request: Partial<WorkspaceNotificationPreferences> = { ...prefs };
+  delete request.alertEmail;
+  return request as Omit<WorkspaceNotificationPreferences, "alertEmail">;
+}
+function ChannelSwitches({ name, console: inConsole, email, onConsole, onEmail }: { name: string; console: boolean; email?: boolean; onConsole: (value: boolean) => void; onEmail?: (value: boolean) => void }) {
+  return <div className={styles.channelSwitches}>
+    <label><span>Console</span><Switch checked={inConsole} aria-label={`${name} in the console`} onCheckedChange={onConsole}/></label>
+    {onEmail ? <label><span>Email</span><Switch checked={Boolean(email)} aria-label={`${name} by email`} onCheckedChange={onEmail}/></label> : <span className={styles.channelNone}>No email</span>}
+  </div>;
+}
 
 function PrivacySection(props: { conversationDays: number; recordingDays: number; recordingEnabled: boolean; acknowledged: boolean; recordingOptions: number[]; saving: boolean; setConversationDays: (value: number) => void; setRecordingDays: (value: number) => void; setAcknowledged: (value: boolean) => void; save: () => Promise<void> }) {
   return <section className={styles.panel}><div className={styles.panelHeader}><div><h2>Data & privacy</h2><p>Control how long identifiable call content remains available in Sauti.</p></div></div><div className={styles.settingRows}><SettingRow icon={<Clock3 size={19}/>} title="Conversation data" detail="Caller numbers, transcripts, summaries, intent, sentiment, archive state, and transfer details."><SettingsSelect ariaLabel="Conversation retention" options={[30, 90, 180, 365]} value={props.conversationDays} onValueChange={props.setConversationDays}/></SettingRow><SettingRow icon={<Trash2 size={19}/>} title="Call recordings" detail="Local audio and Telnyx-hosted recordings are permanently deleted after this period."><SettingsSelect ariaLabel="Recording retention" options={props.recordingOptions} value={props.recordingDays} onValueChange={props.setRecordingDays}/></SettingRow>{props.recordingEnabled && <label className={styles.acknowledgement}><input checked={props.acknowledged} onChange={(event) => props.setAcknowledged(event.target.checked)} type="checkbox"/><i aria-hidden="true">{props.acknowledged && <Check size={14}/>}</i><span><strong>Recording compliance confirmation</strong><small>I confirm our recording-enabled agents provide the AI and recording notice and obtain the consent required where we operate.</small></span></label>}</div><div className={styles.boundary}><FileText size={19}/><div><strong>Deletion boundaries</strong><p>Bookings, billing evidence, audit records, and customer data written to connected providers follow separate lifecycles. Remove those records at their source when required.</p><span><Link href="/privacy">Privacy policy</Link><Link href="/terms">Terms</Link></span></div></div><ActionBar note="Changes apply workspace-wide on the next retention run."><Button size="xs" disabled={props.saving || (props.recordingEnabled && !props.acknowledged)} onClick={() => void props.save()} type="button">{props.saving ? <LoaderCircle className={styles.spin} size={17}/> : <Save size={17}/>} {props.saving ? "Saving…" : "Save changes"}</Button></ActionBar></section>;

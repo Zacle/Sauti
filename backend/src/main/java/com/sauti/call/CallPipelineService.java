@@ -38,6 +38,8 @@ public class CallPipelineService {
     private final CallSessionStore callSessionStore;
     private final DashboardEventPublisher dashboardEventPublisher;
     private final PostCallAnalysisService postCallAnalysisService;
+    /** Optional so tests that build this service by hand need not supply one; Spring always does. */
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
     private final java.util.concurrent.ConcurrentMap<java.util.UUID, String> realtimeCallerTranscripts = new java.util.concurrent.ConcurrentHashMap<>();
 
     public CallPipelineService(
@@ -64,6 +66,11 @@ public class CallPipelineService {
         this.callSessionStore = callSessionStore;
         this.dashboardEventPublisher = dashboardEventPublisher;
         this.postCallAnalysisService = postCallAnalysisService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setEventPublisher(org.springframework.context.ApplicationEventPublisher eventPublisher) {
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -196,6 +203,7 @@ public class CallPipelineService {
         var saved = callRepository.save(call);
         callSessionStore.delete(callControlId);
         dashboardEventPublisher.callEnded(saved);
+        publish(CallNeedsAttention.missed(saved.getId()));
         return saved;
     }
 
@@ -1126,6 +1134,21 @@ public class CallPipelineService {
 
     private void analyzePostCall(Call call) {
         postCallAnalysisService.schedule(call);
+        if (isAfterHoursMessageOrClosedCall(call)) publish(CallNeedsAttention.afterHours(call.getId()));
+    }
+
+    /**
+     * A phone call that came in after hours to an agent that plays the closed message or takes a
+     * message. An agent set to answer normally after hours handles the call as it would in the day.
+     */
+    public static boolean isAfterHoursMessageOrClosedCall(Call call) {
+        if (!call.isAfterHours() || !"inbound".equals(call.getDirection())) return false;
+        var behaviour = call.getAgent().getAfterHoursBehavior();
+        return "closed".equals(behaviour) || "take_message".equals(behaviour);
+    }
+
+    private void publish(CallNeedsAttention event) {
+        if (eventPublisher != null) eventPublisher.publishEvent(event);
     }
 
     private int elapsedMs(long startNanos) {
