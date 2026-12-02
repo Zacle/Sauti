@@ -19,6 +19,8 @@ public class CallTransferService {
     public static final String CLIENT_STATE_PREFIX = "sauti-transfer:";
     private final CallRepository callRepository;
     private final ObjectProvider<TelephonyProvider> telephonyProvider;
+    /** Optional so tests that build this service by hand need not supply one; Spring always does. */
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
     private final ExecutorService executor = Executors.newFixedThreadPool(2, runnable -> {
         var thread = new Thread(runnable, "call-transfer");
         thread.setDaemon(true);
@@ -31,6 +33,11 @@ public class CallTransferService {
     ) {
         this.callRepository = callRepository;
         this.telephonyProvider = telephonyProvider;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setEventPublisher(org.springframework.context.ApplicationEventPublisher eventPublisher) {
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -122,6 +129,7 @@ public class CallTransferService {
         };
         call.markTransferResult(normalized, childCallSid, reason);
         callRepository.save(call);
+        publishTransferFailed(call.getId());
         return result(call, false, normalized);
     }
 
@@ -166,8 +174,14 @@ public class CallTransferService {
         callRepository.findById(callId).ifPresent(call -> {
             call.markTransferResult("failed", null, reason);
             callRepository.save(call);
+            publishTransferFailed(call.getId());
         });
         LOGGER.warn("Transfer initiation failed for callId={}: {}", callId, reason);
+    }
+
+    /** The caller asked for a person and was not put through: the business should call them back. */
+    private void publishTransferFailed(UUID callId) {
+        if (eventPublisher != null) eventPublisher.publishEvent(CallNeedsAttention.transferFailed(callId));
     }
 
     private String normalizeStatus(String status) {

@@ -746,7 +746,7 @@ public class SautiCalendarFulfillment implements ToolFulfillment {
     private Map<String, Object> reschedule(Call call, LlmToolCall toolCall) {
         var existing = verifiedBooking(call, toolCall.arguments());
         var bookingNumber = existing.getBookingReference();
-        var booking = bookingService.reschedule(call.getTenant().getId(), existing.getId(),
+        var booking = bookingService.rescheduleForCaller(call.getTenant().getId(), existing.getId(),
                 new com.sauti.calendar.BookingDtos.RescheduleBookingRequest(
                         OffsetDateTime.parse(requiredStringArg(toolCall.arguments(), "appointment_at")),
                         intArg(
@@ -772,7 +772,7 @@ public class SautiCalendarFulfillment implements ToolFulfillment {
     private Map<String, Object> cancel(Call call, LlmToolCall toolCall) {
         var existing = verifiedBooking(call, toolCall.arguments());
         var bookingNumber = existing.getBookingReference();
-        var booking = bookingService.cancel(call.getTenant().getId(), existing.getId());
+        var booking = bookingService.cancelForCaller(call.getTenant().getId(), existing.getId());
         return Map.of(
                 "status", "booking_cancelled",
                 "bookingId", booking.getId(),

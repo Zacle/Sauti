@@ -2,6 +2,117 @@
 
 This document lets a new coding agent continue safely from the previous state. Update it after every meaningful change.
 
+### 2026-12-02: FR10 notifications, phase 1 (missed calls, transfers that didn't connect, after-hours calls)
+
+Branch `notifications/business-alerts`, cut from `main` after PR #17 (FR8), in the worktree
+`.claude/worktrees/fr10-notifications`. Not committed.
+
+FR10 (from the user's list) is email or in-app alerts to the business for things like a new booking, an
+escalation or a missed call. Before this phase, only new bookings, usage limits (FR6) and failed after-call
+deliveries (FR8) reached the bell. Nobody was told about a missed call or a failed transfer.
+
+Product decisions from the user:
+- Missed calls and transfers that didn't connect go to the bell and are emailed.
+- After-hours calls (closed message played, or a message taken) go to the bell only.
+- Each event has its own switch in Settings > Notifications. All switches start on.
+- Emails go to the workspace owner's email, the same as billing and failed-delivery alerts. There is no new
+  field.
+
+**What happens now**
+- **Missed call:** `CallPipelineService.recordUnansweredInboundCall`. This covers every reason Sauti turns an
+  inbound call away: `billing_blocked`, `calling_not_allowed`, `agent_unavailable` and `not_handled`.
+- **Transfer that didn't connect:** `CallTransferService.handleDialResult` when the line was busy, nobody
+  answered, or the transfer was cancelled or failed. Also when the transfer couldn't be started
+  (`failInitiation`). A connected transfer whose leg later hangs up raises nothing.
+- **After-hours call:** when a phone call ends (`analyzePostCall`) if it came in after hours and the agent's
+  after-hours behaviour is `closed` or `take_message`. An agent set to answer normally raises nothing.
+- **How it flows:**
+  - Each hook publishes `call.CallNeedsAttention`.
+  - After the commit, `notification.CallAlertListener` calls `CallAlertService.raise`. This runs in its own
+    transaction, never throws back into call handling, and re-checks the call, so a stray event can't alert
+    about a call that went fine.
+  - `raise` writes one `call_alerts` row per call and kind (a unique key), adds the bell notification
+    (`call.missed`, `call.transfer_failed` or `call.after_hours`, linking to `/calls?call=<id>`), and sends
+    `notification.created` over the dashboard socket. The bell now refreshes on that event.
+- **Emails:**
+  - Sent by `CallAlertService.sendDue` every 15 seconds, with up to 8 retries (the same pattern as FR6 and
+    FR8). Template `email/call-alert.html`.
+  - The caller's number is read from the call when the email is sent, not copied into `call_alerts`.
+  - A missed call turned away for a workspace-wide reason (`billing_blocked`, `calling_not_allowed`) is
+    emailed at most once a day, because every caller hits it until it's fixed. Each such call still gets a
+    bell notification.
+- **Rescheduled and cancelled bookings:**
+  - When the caller makes the change through the agent, the change now reaches the bell (`booking.rescheduled`,
+    `booking.cancelled`). The booking switches and the agent's `dashboard` channel still apply.
+  - Changes the team makes in the console stay email-only.
+  - This adds `BookingService.cancelForCaller` and `rescheduleForCaller` (used by `SautiCalendarFulfillment`),
+    and `BookingStatusChangedEvent.byCaller`.
+- **Settings:**
+  - `tenants` gets 5 switches (migration `V91__call_alerts.sql`).
+  - `GET/PUT /tenant/notification-preferences` carries them, plus a read-only `alertEmail`.
+  - The new request fields are optional: a client that sends only the two booking fields leaves the call
+    switches as they are.
+- **Dashboard:**
+  - Settings > Notifications has a "Calls that need a person" group, with Console and Email switches per
+    event ("No email" for after-hours calls), and shows where the emails go.
+  - The bell's icons and amber tone come from `features/notifications/domain/notification-kinds.ts`, which
+    has tests in `test:lib`.
+
+**Claims that were untrue, now corrected**
+- The bell's empty state promised "follow-up requests", and Settings said booking alerts covered
+  "follow-up". Nothing ever created `booking.follow_up_required`, so both were removed. The preview fixture
+  that used it now shows a calendar sync failure.
+- The Notifications settings header showed the number of connected providers, which had nothing to do with
+  notifications. It now shows where call alert emails go.
+- The bell's footer link "View bookings" is now "Notification settings".
+
+**Still untrue, left for the user to decide (marketing copy)**
+- Industry pages:
+  - "Right agent alerted"
+  - "Urgent, sensitive, or uncertain requests are routed with a concise summary instead of a cold handoff":
+    a transfer carries no summary to the team member.
+- Integrations page: "Notify the right channel when a booking, escalation, or high-value lead needs attention".
+  Slack is told about bookings only.
+
+**Tests**
+- `CallAlertFlowTest` (Spring, not transactional, so the after-commit alerts run) covers:
+  - a missed call alerts once, even when its ring is replayed
+  - the once-a-day email for workspace-wide reasons
+  - the switches, including an old client that leaves them alone
+  - a failed transfer, and a connected transfer that raises nothing
+  - after-hours `take_message` (bell only), and an agent set to answer normally that raises nothing
+- `CallAlertEmailTest` covers the email contents, the rendered template, and retries.
+- `BookingNotificationServiceTest` and `WorkspaceNotificationServiceTest` cover changes by the caller versus
+  changes by the team.
+- `SautiCalendarFulfillmentTest` mocks the new methods.
+- Verification run:
+  - `./gradlew :backend:test` passes: all 174 test classes in 4 minutes. That run used a 2 GB test heap, set
+    through an init script outside the repo. Under the default 512 MB heap, the test JVM ran out of memory on
+    this machine, which had several other Gradle JVMs running. CI sets no heap, so watch for this there.
+  - In `dashboard/`, `npm run typecheck`, `npm run lint` and `npm run test:lib` pass.
+  - Checked in the preview: Settings > Notifications (switches, save, header, phone width) and the bell, with
+    the new fixtures.
+
+**Not verified / risks**
+- A real Telnyx transfer leg. The hang-up cause mapping (`user_busy`, `timeout` and so on) was already there;
+  only the alert after it is new.
+- An after-hours call that plays the closed message, end to end with Telnyx. It ends through the same
+  `completeActiveCall` that the test covers for `take_message`.
+- Delivery of a real email through Resend.
+- **The bell keeps the caller's number:** a notification's text and payload keep the number. The privacy
+  retention run clears numbers on calls, but not on bell notifications. Booking notifications already keep
+  caller names in the same way.
+- **Read state is shared:** one person reading a notification marks it read for the whole workspace. This
+  was already the case.
+- **Deploy note:** V91 adds the columns with `DEFAULT TRUE`, so every workspace starts getting call alerts at
+  once, including emails to the owner.
+
+**Phase 2 candidates**
+- Whether the alert email should go to more people (admins, or a separate alerts address).
+- Per-person read state.
+- An email digest instead of one email per missed call.
+- Bringing the marketing copy above in line.
+
 ### 2026-12-02: FR8 post-call automation, phase 2 (failure alerts, test calls, per-call deliveries, webhook labels)
 
 Same branch `automation/post-call-delivery`, on top of phase 1. Not committed. Product decisions from the user:

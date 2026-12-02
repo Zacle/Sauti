@@ -21,6 +21,30 @@ import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 
 class BookingNotificationServiceTest {
     @Test
+    void aCallerChangeReachesTheBellButATeamChangeDoesNot() {
+        var tenant = new Tenant("Hairy", "owner@example.com", "KE");
+        var agent = new Agent(tenant, "Ailsa", "Hello", "Prompt");
+        var booking = new Booking(tenant, agent, null, "Zachary", "0115752441", null, "Men hairstyle",
+                OffsetDateTime.parse("2026-08-03T09:00:00+03:00"), 60, "{}");
+        var repository = mock(BookingRepository.class);
+        when(repository.findById(booking.getId())).thenReturn(java.util.Optional.of(booking));
+        var notifications = mock(WorkspaceNotificationService.class);
+        var dashboard = mock(DashboardEventPublisher.class);
+        var service = new BookingNotificationService(repository, notifications, dashboard, mock(JavaMailSender.class),
+                templateEngine(), "no-reply@sauti.uk", "Sauti", "support@sauti.uk", "https://sauti.uk/");
+        var previous = OffsetDateTime.parse("2026-08-02T09:00:00+03:00");
+
+        service.bookingStatusChanged(new BookingNotificationService.BookingStatusChangedEvent(booking.getId(),
+                BookingNotificationService.BookingEmailStatus.RESCHEDULED, previous, OffsetDateTime.now(), false));
+        org.mockito.Mockito.verifyNoInteractions(notifications);
+
+        service.bookingStatusChanged(new BookingNotificationService.BookingStatusChangedEvent(booking.getId(),
+                BookingNotificationService.BookingEmailStatus.RESCHEDULED, previous, OffsetDateTime.now(), true));
+        org.mockito.Mockito.verify(notifications).bookingChangedByCaller(booking.getId(), false, previous);
+        org.mockito.Mockito.verify(dashboard).notificationCreated(tenant.getId());
+    }
+
+    @Test
     void postCommitDashboardFailureCannotEscapeTheNotificationBoundary() {
         var tenant = new Tenant("Hairy", "owner@example.com", "KE");
         var agent = new Agent(tenant, "Ailsa", "Hello", "Prompt");

@@ -392,6 +392,16 @@ public class BookingService {
 
     @Transactional
     public Booking cancel(UUID tenantId, UUID bookingId) {
+        return cancel(tenantId, bookingId, false);
+    }
+
+    /** The caller cancelled through the agent, so the team is told in the console as well. */
+    @Transactional
+    public Booking cancelForCaller(UUID tenantId, UUID bookingId) {
+        return cancel(tenantId, bookingId, true);
+    }
+
+    private Booking cancel(UUID tenantId, UUID bookingId, boolean byCaller) {
         var booking = get(tenantId, bookingId);
         booking.cancel();
         queueCalendarRefresh(booking);
@@ -400,13 +410,25 @@ public class BookingService {
                 booking.getId(),
                 BookingNotificationService.BookingEmailStatus.CANCELLED,
                 null,
-                OffsetDateTime.now()
+                OffsetDateTime.now(),
+                byCaller
         ));
         return booking;
     }
 
     @Transactional
     public Booking reschedule(UUID tenantId, UUID bookingId, BookingDtos.RescheduleBookingRequest request) {
+        return reschedule(tenantId, bookingId, request, false);
+    }
+
+    /** The caller moved the booking through the agent, so the team is told in the console as well. */
+    @Transactional
+    public Booking rescheduleForCaller(UUID tenantId, UUID bookingId, BookingDtos.RescheduleBookingRequest request) {
+        return reschedule(tenantId, bookingId, request, true);
+    }
+
+    private Booking reschedule(UUID tenantId, UUID bookingId, BookingDtos.RescheduleBookingRequest request,
+                               boolean byCaller) {
         var booking = get(tenantId, bookingId);
         var previousAppointmentAt = booking.getAppointmentAt();
         booking.reschedule(request.appointmentAt(), request.durationMinutes() == null
@@ -416,7 +438,8 @@ public class BookingService {
                 booking.getId(),
                 BookingNotificationService.BookingEmailStatus.RESCHEDULED,
                 previousAppointmentAt,
-                OffsetDateTime.now()
+                OffsetDateTime.now(),
+                byCaller
         ));
         return booking;
     }
