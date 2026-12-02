@@ -1,6 +1,7 @@
 package com.sauti.analytics;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 public final class AnalyticsDtos {
@@ -10,6 +11,10 @@ public final class AnalyticsDtos {
     public record MetricDelta(double value, double previousValue, double percentChange) {
     }
 
+    /**
+     * Call figures cover voice calls (phone and website). WhatsApp conversations are counted apart in
+     * {@code conversations}. Bookings count every channel.
+     */
     public record AnalyticsSummaryResponse(
             long totalCalls,
             long attemptedCalls,
@@ -31,7 +36,9 @@ public final class AnalyticsDtos {
             MetricDelta totalDurationSecondsDelta,
             MetricDelta averageDurationSecondsDelta,
             MetricDelta bookingCallsDelta,
-            MetricDelta transferredCallsDelta
+            MetricDelta transferredCallsDelta,
+            long conversations,
+            MetricDelta conversationsDelta
     ) {
     }
 
@@ -45,7 +52,8 @@ public final class AnalyticsDtos {
             long connectedCalls,
             long bookingCalls,
             double connectRate,
-            double avgDurationSeconds
+            double avgDurationSeconds,
+            long conversations
     ) {
     }
 
@@ -101,5 +109,48 @@ public final class AnalyticsDtos {
     }
 
     public record IntegrationEventsEntry(String provider, long attempted, long delivered, long failed, long retrying) {
+    }
+
+    /**
+     * Calls per period, split by channel, language and intent. {@code bucket} is "day" for ranges up
+     * to 31 days, "week" (weeks start on Monday) up to 180 days and "month" beyond. The language and intent series
+     * hold the five most common values; the rest are counted under "other".
+     */
+    public record TrendsResponse(
+            String bucket,
+            String timezone,
+            List<String> channels,
+            List<String> languages,
+            List<String> intents,
+            List<TrendPoint> points
+    ) {
+    }
+
+    /** Everything the Analytics page shows, from one read of the calls in the range. */
+    public record AnalyticsOverviewResponse(
+            String from,
+            String to,
+            AnalyticsSummaryResponse summary,
+            List<OutcomeByDayEntry> outcomesByDay,
+            List<ConnectRateByDayEntry> connectRateByDay,
+            FunnelResponse funnel,
+            List<LanguageBreakdownEntry> languages,
+            List<ChannelBreakdownEntry> channels,
+            List<TopIntentEntry> topIntents,
+            List<SentimentByDayEntry> sentimentByDay,
+            List<AgentSummaryEntry> agents,
+            AfterHoursResponse afterHours,
+            List<IntegrationEventsEntry> integrationEvents,
+            TrendsResponse trends
+    ) {
+    }
+
+    public record TrendPoint(
+            String date,
+            long total,
+            Map<String, Long> channels,
+            Map<String, Long> languages,
+            Map<String, Long> intents
+    ) {
     }
 }

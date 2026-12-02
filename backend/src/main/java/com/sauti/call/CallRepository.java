@@ -148,7 +148,8 @@ public interface CallRepository extends JpaRepository<Call, UUID>,
     @Query("""
             select c.agent.id as agentId,
                    count(c) as totalCalls,
-                   sum(case when c.outcome = 'booking_made' then 1 else 0 end) as bookingCalls
+                   sum(case when c.outcome = 'booking_made'
+                            or exists (select b.id from Booking b where b.call.id = c.id) then 1 else 0 end) as bookingCalls
             from Call c
             where c.tenant.id = :tenantId
             group by c.agent.id

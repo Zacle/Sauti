@@ -844,6 +844,9 @@ export type AnalyticsSummary = {
   averageDurationSecondsDelta: AnalyticsDelta;
   bookingCallsDelta: AnalyticsDelta;
   transferredCallsDelta: AnalyticsDelta;
+  /** WhatsApp conversations; the call figures above cover phone and website only. */
+  conversations: number;
+  conversationsDelta: AnalyticsDelta;
 };
 
 export type AnalyticsDelta = {
@@ -865,6 +868,7 @@ export type AnalyticsAgentSummary = {
   bookingCalls: number;
   connectRate: number;
   avgDurationSeconds: number;
+  conversations: number;
 };
 
 export type AnalyticsOutcomeByDay = {
@@ -935,8 +939,28 @@ export type AnalyticsIntegrationEvents = {
   retrying: number;
 };
 
+/** Calls per period. Language and intent series hold the five most common values plus "other". */
+export type AnalyticsTrends = {
+  bucket: "day" | "week" | "month";
+  timezone: string;
+  channels: string[];
+  languages: string[];
+  intents: string[];
+  points: Array<{
+    date: string;
+    total: number;
+    channels: Record<string, number>;
+    languages: Record<string, number>;
+    intents: Record<string, number>;
+  }>;
+};
+
+/** GET /analytics/overview: everything the page shows. from/to are the range the server used. */
 export type AnalyticsData = {
+  from: string;
+  to: string;
   summary: AnalyticsSummary;
+  trends: AnalyticsTrends;
   outcomesByDay: AnalyticsOutcomeByDay[];
   connectRateByDay: AnalyticsConnectRateByDay[];
   funnel: AnalyticsFunnel;

@@ -35,7 +35,7 @@ public class CallQueryService {
                 org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "startedAt"));
         var found = callRepository.findAll(matching, request);
         org.springframework.data.jpa.domain.Specification<Call> answered =
-                (root, query, cb) -> root.get("outcome").in(CallSearch.ANSWERED);
+                (root, query, cb) -> CallSearch.answered(root, cb);
         var answeredCount = callRepository.count(matching.and(answered));
         return new CallPage(found.getContent(), found.getTotalElements(), answeredCount,
                 averageDuration(matching));
