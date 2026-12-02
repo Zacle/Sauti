@@ -217,6 +217,8 @@ const summary = {
   averageDurationSecondsDelta: delta(128, 136),
   bookingCallsDelta: delta(164, 139),
   transferredCallsDelta: delta(18, 22),
+  conversations: 45,
+  conversationsDelta: delta(45, 38),
 };
 
 const daysBack = (n: number, fn: (i: number) => Record<string, unknown>) =>
@@ -315,8 +317,9 @@ const routes: Record<string, unknown> = {
     { language: "fr", callCount: 27 },
   ],
   "GET /analytics/by-channel": [
-    { channel: "phone", totalCalls: 341, connectedCalls: 322, completedCalls: 290, bookingCalls: 139, connectRate: 94.4 },
+    { channel: "phone", totalCalls: 296, connectedCalls: 279, completedCalls: 251, bookingCalls: 121, connectRate: 94.3 },
     { channel: "web", totalCalls: 71, connectedCalls: 67, completedCalls: 62, bookingCalls: 25, connectRate: 94.4 },
+    { channel: "whatsapp", totalCalls: 45, connectedCalls: 45, completedCalls: 41, bookingCalls: 18, connectRate: 100 },
   ],
   "GET /analytics/top-intents": [
     { intent: "book_cleaning", callCount: 96 },
@@ -326,13 +329,34 @@ const routes: Record<string, unknown> = {
     { intent: "book_checkup", callCount: 34 },
     { intent: "billing_question", callCount: 18 },
   ],
+  "GET /analytics/trends": {
+    bucket: "day",
+    timezone: "Africa/Nairobi",
+    channels: ["phone", "web", "whatsapp"],
+    languages: ["en", "sw", "fr"],
+    intents: ["book_cleaning", "opening_hours", "reschedule", "pricing", "book_checkup", "other"],
+    points: daysBack(30, (i) => {
+      const total = volume(i % 14);
+      const whatsapp = Math.round(total * 0.11);
+      const web = Math.round(total * 0.17);
+      const sw = Math.round(total * (0.22 + (i % 6) * 0.02));
+      const fr = i % 3 === 0 ? 2 : 1;
+      const share = (weight: number) => Math.round(total * weight);
+      return {
+        total,
+        channels: { phone: total - whatsapp - web, web, whatsapp },
+        languages: { en: total - sw - fr, sw, fr },
+        intents: { book_cleaning: share(0.24), opening_hours: share(i > 20 ? 0.24 : 0.14), reschedule: share(0.12), pricing: share(0.09), book_checkup: share(0.08), other: share(0.1) },
+      };
+    }),
+  },
   "GET /analytics/sentiment-by-day": daysBack(30, (i) => {
     const analysedCalls = volume(i % 14);
     return { analysedCalls, averageScore: 0.42 + (i % 5) * 0.03, positive: Math.round(analysedCalls * 0.46), neutral: Math.round(analysedCalls * 0.44), negative: Math.round(analysedCalls * 0.06), mixed: Math.round(analysedCalls * 0.04) };
   }),
   "GET /analytics/by-agent": [
-    { agentId: "agent-front-desk", agentName: "Front desk", totalCalls: 318, connectedCalls: 302, bookingCalls: 141, connectRate: 95, avgDurationSeconds: 131 },
-    { agentId: "agent-after-hours", agentName: "After hours", totalCalls: 94, connectedCalls: 87, bookingCalls: 23, connectRate: 92.6, avgDurationSeconds: 117 },
+    { agentId: "agent-front-desk", agentName: "Front desk", totalCalls: 318, connectedCalls: 302, bookingCalls: 141, connectRate: 95, avgDurationSeconds: 131, conversations: 39 },
+    { agentId: "agent-after-hours", agentName: "After hours", totalCalls: 94, connectedCalls: 87, bookingCalls: 23, connectRate: 92.6, avgDurationSeconds: 117, conversations: 6 },
   ],
   "GET /analytics/after-hours": {
     totalCalls: 94,
@@ -424,6 +448,24 @@ const routes: Record<string, unknown> = {
   },
 };
 
+// The Analytics page reads everything in one request.
+routes["GET /analytics/overview"] = {
+  from: iso(now - 29 * DAY),
+  to: iso(now),
+  summary: routes["GET /analytics/summary"],
+  outcomesByDay: routes["GET /analytics/outcomes-by-day"],
+  connectRateByDay: routes["GET /analytics/connect-rate-by-day"],
+  funnel: routes["GET /analytics/funnel"],
+  languages: routes["GET /analytics/by-language"],
+  channels: routes["GET /analytics/by-channel"],
+  topIntents: routes["GET /analytics/top-intents"],
+  sentimentByDay: routes["GET /analytics/sentiment-by-day"],
+  agents: routes["GET /analytics/by-agent"],
+  afterHours: routes["GET /analytics/after-hours"],
+  integrationEvents: routes["GET /analytics/integration-events"],
+  trends: routes["GET /analytics/trends"],
+};
+
 const previewDrafts = new Map<string, unknown>();
 const previewVersionLists = new Map<string, AgentVersion[]>();
 const versionParts = ["integrations", "tools", "documents"];
@@ -499,7 +541,9 @@ const businessProfile = {
   updatedAt: iso(now - 86_400_000),
 };
 
-const ANSWERED = new Set(["completed", "booking", "booked", "faq_answered", "transferred"]);
+// Same rule as CallOutcomes on the server: missed means nobody spoke with the caller.
+const MISSED = new Set(["failed", "busy", "no_answer", "canceled", "unanswered"]);
+const isAnswered = (outcome: string) => Boolean(outcome) && outcome !== "active" && !MISSED.has(outcome);
 
 function bookingSummary(callId: string) {
   const booking = bookings.find((item) => item.callId === callId);
@@ -523,8 +567,8 @@ function searchSampleCalls(params: URLSearchParams) {
     if (started < from || started >= to) return false;
     if (type === "phone" && call.direction === "test") return false;
     if (type === "test" && call.direction !== "test") return false;
-    if (status === "answered" && !ANSWERED.has(call.outcome)) return false;
-    if (status === "missed" && (ANSWERED.has(call.outcome) || call.outcome === "active")) return false;
+    if (status === "answered" && !isAnswered(call.outcome)) return false;
+    if (status === "missed" && !MISSED.has(call.outcome)) return false;
     if (status === "active" && call.outcome !== "active") return false;
     if (agentId && call.agentId !== agentId) return false;
     if (!text) return true;
@@ -542,7 +586,7 @@ function searchSampleCalls(params: URLSearchParams) {
     total: matches.length,
     page,
     size,
-    answered: matches.filter((call) => ANSWERED.has(call.outcome)).length,
+    answered: matches.filter((call) => isAnswered(call.outcome)).length,
     averageDurationSeconds: durations.length ? Math.round(durations.reduce((sum, value) => sum + value, 0) / durations.length) : 0,
     bookings: matches.filter((call) => {
       const booking = bookingSummary(call.id);

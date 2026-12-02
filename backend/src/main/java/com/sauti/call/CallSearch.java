@@ -26,8 +26,11 @@ public record CallSearch(
         UUID agentId,
         Collection<UUID> alsoMatching
 ) {
-    /** Calls that reached a conclusion; the dashboard calls these "answered". */
-    public static final Set<String> ANSWERED = Set.of("completed", "booking", "booked", "faq_answered", "transferred");
+    /** Calls someone spoke with ({@link CallOutcomes#isAnswered}); the dashboard calls these "answered". */
+    public static Predicate answered(jakarta.persistence.criteria.Path<Call> root, jakarta.persistence.criteria.CriteriaBuilder cb) {
+        return cb.and(cb.isNotNull(root.get("outcome")), cb.not(root.get("outcome").in(union(CallOutcomes.MISSED, CallOutcomes.ACTIVE))));
+    }
+
     public static final int MAX_TEXT = 100;
 
     public CallSearch {
@@ -92,8 +95,8 @@ public record CallSearch(
                 default -> where.add(cb.notEqual(root.get("direction"), "whatsapp"));
             }
             switch (status) {
-                case "answered" -> where.add(root.get("outcome").in(ANSWERED));
-                case "missed" -> where.add(cb.not(root.get("outcome").in(union(ANSWERED, "active"))));
+                case "answered" -> where.add(answered(root, cb));
+                case "missed" -> where.add(root.get("outcome").in(CallOutcomes.MISSED));
                 case "active" -> where.add(cb.equal(root.get("outcome"), "active"));
                 default -> { }
             }

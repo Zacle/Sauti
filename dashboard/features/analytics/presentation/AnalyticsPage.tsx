@@ -3,14 +3,12 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
-  BarChart3,
-  CalendarClock,
   CheckCircle2,
-  Clock3,
-  Globe2,
   LoaderCircle,
   PhoneCall,
   RefreshCw,
+  Download,
+  MessageCircle,
   Route,
   TrendingUp,
   UsersRound,
@@ -33,23 +31,25 @@ import {
   YAxis,
 } from "recharts";
 import { listAgents } from "@/lib/api/agents";
-import { loadAnalytics } from "@/lib/api/analytics";
+import { downloadAnalyticsCsv, loadAnalytics } from "@/lib/api/analytics";
 import type {
   Agent,
   AnalyticsAgentSummary,
   AnalyticsData,
   AnalyticsDelta,
   AnalyticsOutcomeByDay,
+  AnalyticsTrends,
 } from "@/types/api";
 import { formatDuration } from "@/lib/utils";
 import { DarkSelect } from "@/components/DarkSelect/DarkSelect";
-import { analyticsRange, analyticsRangeOptions, type AnalyticsRangeKey } from "../domain/date-ranges";
+import { analyticsRange, analyticsRangeOptions, customAnalyticsRange, type AnalyticsRangeKey } from "../domain/date-ranges";
+import { DateRangePicker, type DateRange } from "@/components/ui/date-range-picker";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/console";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/primitives";
 import styles from "./AnalyticsPage.module.css";
 
-type Tab = "overview" | "outcomes" | "latency";
+type Tab = "overview" | "outcomes";
 
 const COLORS = {
   blue: "var(--color-info)",
@@ -64,7 +64,9 @@ const COLORS = {
 const PIE_COLORS = [COLORS.blue, COLORS.green, COLORS.violet, COLORS.amber, COLORS.sky, COLORS.red, COLORS.slate];
 
 export function AnalyticsPage() {
-  const [rangeKey, setRangeKey] = useState<AnalyticsRangeKey>("30d");
+  const [rangeKey, setRangeKey] = useState<AnalyticsRangeKey | "custom">("30d");
+  const [customRange, setCustomRange] = useState<DateRange | undefined>();
+  const [exporting, setExporting] = useState(false);
   const [agentId, setAgentId] = useState("");
   const [tab, setTab] = useState<Tab>("overview");
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -73,7 +75,26 @@ export function AnalyticsPage() {
   const [error, setError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
 
-  const range = useMemo(() => analyticsRange(rangeKey), [rangeKey]);
+  const range = useMemo(() => (rangeKey === "custom" && customRange?.from
+    ? customAnalyticsRange(customRange.from, customRange.to ?? customRange.from)
+    : analyticsRange(rangeKey === "custom" ? "30d" : rangeKey)), [rangeKey, customRange]);
+
+  function pickCustomRange(picked: DateRange | undefined) {
+    setCustomRange(picked);
+    setRangeKey(picked?.from ? "custom" : "30d");
+  }
+
+  async function exportCsv() {
+    setExporting(true);
+    setError("");
+    try {
+      await downloadAnalyticsCsv({ from: range.from, to: range.to, agentId: agentId || undefined });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to export analytics.");
+    } finally {
+      setExporting(false);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -100,23 +121,30 @@ export function AnalyticsPage() {
     <main className={styles.page}>
       <PageHeader
         title="Analytics"
-        description="Track call volume, connect rate, outcomes, language demand, channels, and agent performance."
+        description="Calls and conversations over time: volume, outcomes, languages, channels and what customers asked for. Calls are phone and website; WhatsApp conversations are counted on their own. Test calls from the console are not counted."
         actions={
+          <>
+          <Button variant="secondary" size="xs" onClick={exportCsv} disabled={exporting || loading}>
+            {exporting ? <LoaderCircle className="spin" /> : <Download />}
+            Export CSV
+          </Button>
           <Button variant="secondary" size="xs" onClick={() => setRefreshKey((current) => current + 1)} disabled={loading}>
             {loading ? <LoaderCircle className="spin" /> : <RefreshCw />}
             Refresh
           </Button>
+          </>
         }
       />
 
       <section className={styles.filters}>
-        <Tabs value={rangeKey} onValueChange={(value) => setRangeKey(value as AnalyticsRangeKey)}>
+        <Tabs value={rangeKey} onValueChange={(value) => { setRangeKey(value as AnalyticsRangeKey); setCustomRange(undefined); }}>
           <TabsList aria-label="Date range" className={styles.rangeButtons}>
             {analyticsRangeOptions.map((option) => (
               <TabsTrigger key={option.key} value={option.key}>{option.label}</TabsTrigger>
             ))}
           </TabsList>
         </Tabs>
+        <DateRangePicker value={rangeKey === "custom" ? customRange : undefined} onChange={pickCustomRange} allLabel="Pick dates" />
         <div className={styles.selectField}>
           <DarkSelect ariaLabel="Filter analytics by agent" icon={<UsersRound size={18} />} value={agentId || "all"}
             onValueChange={(value) => setAgentId(value === "all" ? "" : value)}
@@ -133,11 +161,9 @@ export function AnalyticsPage() {
           <nav className={styles.tabs} aria-label="Analytics sections">
             <button className={tab === "overview" ? styles.activeTab : ""} onClick={() => setTab("overview")} type="button">Overview</button>
             <button className={tab === "outcomes" ? styles.activeTab : ""} onClick={() => setTab("outcomes")} type="button">Outcomes</button>
-            <button className={tab === "latency" ? styles.activeTab : ""} onClick={() => setTab("latency")} type="button">Latency</button>
           </nav>
           {tab === "overview" && <OverviewTab data={data} />}
           {tab === "outcomes" && <OutcomesTab data={data} />}
-          {tab === "latency" && <LatencyTab data={data} />}
         </>
       ) : null}
     </main>
@@ -147,12 +173,12 @@ export function AnalyticsPage() {
 function KpiGrid({ data }: { data: AnalyticsData }) {
   return (
     <section className={styles.kpis}>
-      <Kpi icon={PhoneCall} label="Total calls" value={number(data.summary.totalCalls)} delta={data.summary.totalCallsDelta} />
-      <Kpi icon={TrendingUp} label="Connect rate" value={`${formatNumber(data.summary.connectRate, 1)}%`} delta={data.summary.connectRateDelta} />
-      <Kpi icon={Clock3} label="Total duration" value={formatDuration(data.summary.totalDurationSeconds)} delta={data.summary.totalDurationSecondsDelta} />
+      <Kpi icon={PhoneCall} label="Calls" value={number(data.summary.totalCalls)} delta={data.summary.totalCallsDelta} />
+      <Kpi icon={TrendingUp} label="Connect rate" value={`${formatNumber(data.summary.connectRate, 1)}%`} delta={data.summary.connectRateDelta} points />
       <Kpi icon={Activity} label="Avg duration" value={formatDuration(data.summary.averageDurationSeconds)} delta={data.summary.averageDurationSecondsDelta} />
       <Kpi icon={CheckCircle2} label="Bookings" value={number(data.summary.bookingCalls)} delta={data.summary.bookingCallsDelta} />
       <Kpi icon={Route} label="Transfers" value={number(data.summary.transferredCalls)} delta={data.summary.transferredCallsDelta} />
+      <Kpi icon={MessageCircle} label="WhatsApp conversations" value={number(data.summary.conversations)} delta={data.summary.conversationsDelta} />
     </section>
   );
 }
@@ -160,14 +186,22 @@ function KpiGrid({ data }: { data: AnalyticsData }) {
 function OverviewTab({ data }: { data: AnalyticsData }) {
   return (
     <section className={styles.grid}>
-      <Card title="Call funnel" eyebrow="Attempted → connected → completed"><CallFunnel data={data} /></Card>
-      <Card title="Connect rate over time" eyebrow="Daily connected calls"><ConnectRateChart data={data} /></Card>
-      <Card title="Outcomes over time" eyebrow="Daily outcome mix" wide><OutcomeStackedChart items={data.outcomesByDay} /></Card>
-      <Card title="Language breakdown" eyebrow="Detected caller language"><DonutChart items={data.languages.map((item) => ({ name: item.language.toUpperCase(), value: item.callCount }))} empty="No language data yet." /></Card>
-      <Card title="Channel breakdown" eyebrow="Voice, web, WhatsApp"><HorizontalBarChart items={data.channels.map((item) => ({ name: humanize(item.channel), value: item.totalCalls }))} empty="No channel data yet." /></Card>
+      <Card title="Calls by channel" eyebrow={`${periodWord(data.trends)} volume · phone, website, WhatsApp`} wide>
+        <TrendBars trends={data.trends} series={data.trends.channels} pick="channels" label={channelLabel} empty="No calls in this period yet." />
+      </Card>
+      <Card title="Call funnel" eyebrow="Phone and website: attempted → connected → completed"><CallFunnel data={data} /></Card>
+      <Card title="Connect rate over time" eyebrow="Daily share of phone and website calls that connected"><ConnectRateChart data={data} /></Card>
+      <Card title="Outcomes over time" eyebrow="Daily outcome mix, phone and website" wide><OutcomeStackedChart items={data.outcomesByDay} /></Card>
+      <Card title="Languages over time" eyebrow={`${periodWord(data.trends)} calls by detected language`}>
+        <TrendBars trends={data.trends} series={data.trends.languages} pick="languages" label={languageLabel} empty="No language data yet." />
+      </Card>
+      <Card title="Language breakdown" eyebrow="Selected period"><DonutChart items={data.languages.map((item) => ({ name: languageLabel(item.language), value: item.callCount }))} empty="No language data yet." /></Card>
+      <Card title="Top intents over time" eyebrow={`${periodWord(data.trends)} calls for the five most common needs`} wide>
+        <TrendLines trends={data.trends} series={data.trends.intents} pick="intents" label={intentLabel} empty="No analysed intents yet." />
+      </Card>
+      <Card title="Top intents" eyebrow="Most common caller needs"><HorizontalBarChart items={data.topIntents.map((item) => ({ name: intentLabel(item.intent), value: item.callCount }))} empty="No analysed intents yet." /></Card>
       <Card title="Sentiment trend" eyebrow="Positive +1, neutral 0, negative -1"><SentimentTrend data={data.sentimentByDay} /></Card>
-      <Card title="Top intents" eyebrow="Most common caller needs"><HorizontalBarChart items={data.topIntents.map((item) => ({ name: humanize(item.intent), value: item.callCount }))} empty="No analysed intents yet." /></Card>
-      <Card title="By agent" eyebrow="Sortable summary" wide><AgentTable agents={data.agents} /></Card>
+      <Card title="By agent" eyebrow="Selected period, all agents" wide><AgentTable agents={data.agents} /></Card>
     </section>
   );
 }
@@ -179,43 +213,10 @@ function OutcomesTab({ data }: { data: AnalyticsData }) {
       <Card title="After-hours behavior" eyebrow="Agent configured behavior">
         <HorizontalBarChart items={data.afterHours.behaviors.map((item) => ({ name: humanize(item.behavior), value: item.callCount }))} empty="No after-hours calls yet." />
       </Card>
-      <Card title="Integration events" eyebrow="SMS, WhatsApp, CRM, M-Pesa" wide>
+      <Card title="Integration events" eyebrow="After-call deliveries by destination" wide>
         <IntegrationEventsChart data={data} />
       </Card>
       <Card title="Outcome totals" eyebrow="Selected period" wide><OutcomeTotalsChart items={data.outcomesByDay} /></Card>
-    </section>
-  );
-}
-
-function LatencyTab({ data }: { data: AnalyticsData }) {
-  const items = [
-    { name: "STT", value: Math.round(data.summary.avgSttLatencyMs), fill: COLORS.sky },
-    { name: "LLM", value: Math.round(data.summary.avgLlmLatencyMs), fill: COLORS.blue },
-    { name: "TTS", value: Math.round(data.summary.avgTtsLatencyMs), fill: COLORS.green },
-  ];
-  return (
-    <section className={styles.grid}>
-      <Card title="Pipeline latency" eyebrow="Average per turn" wide>
-        <div className={styles.latencyGrid}>
-          <Kpi icon={Globe2} label="STT" value={`${items[0].value} ms`} />
-          <Kpi icon={BarChart3} label="LLM" value={`${items[1].value} ms`} />
-          <Kpi icon={CalendarClock} label="TTS" value={`${items[2].value} ms`} />
-        </div>
-        <div className={styles.chartTall}>
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={items} margin={{ top: 18, right: 18, bottom: 8, left: 8 }}>
-              <CartesianGrid stroke="var(--color-line)" strokeDasharray="3 3" vertical={false} />
-              <XAxis dataKey="name" axisLine={false} tickLine={false} />
-              <YAxis axisLine={false} tickLine={false} width={46} />
-              <Tooltip content={<ChartTooltip />} />
-              <Bar dataKey="value" radius={[12, 12, 0, 0]}>
-                {items.map((item) => <Cell key={item.name} fill={item.fill} />)}
-              <LabelList dataKey="value" position="top" fill="var(--color-fg-soft)" formatter={(value: unknown) => `${value} ms`} />
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      </Card>
     </section>
   );
 }
@@ -224,8 +225,73 @@ function Card({ title, eyebrow, children, wide = false }: { title: string; eyebr
   return <article className={`${styles.card} ${wide ? styles.wide : ""}`}><div className={styles.cardHead}><span>{eyebrow}</span><h2>{title}</h2></div>{children}</article>;
 }
 
-function Kpi({ icon: Icon, label, value, delta }: { icon: typeof PhoneCall; label: string; value: string; delta?: AnalyticsDelta }) {
-  return <article className={styles.kpi}><span><Icon size={18} /></span><div><small>{label}</small><strong>{value}</strong>{delta && <em className={delta.percentChange >= 0 ? styles.good : styles.bad}>{delta.percentChange >= 0 ? "↑" : "↓"} {Math.abs(delta.percentChange).toFixed(0)}% vs previous</em>}</div></article>;
+/** `points` shows a rate's change in percentage points (90% → 95% is "5.0 pts", not "6%"). */
+function Kpi({ icon: Icon, label, value, delta, points = false }: { icon: typeof PhoneCall; label: string; value: string; delta?: AnalyticsDelta; points?: boolean }) {
+  const change = delta ? (points ? delta.value - delta.previousValue : delta.percentChange) : 0;
+  const amount = points ? `${Math.abs(change).toFixed(1)} pts` : `${Math.abs(change).toFixed(0)}%`;
+  return <article className={styles.kpi}><span><Icon size={18} /></span><div><small>{label}</small><strong>{value}</strong>{delta && <em className={change >= 0 ? styles.good : styles.bad}>{change >= 0 ? "↑" : "↓"} {amount} vs previous</em>}</div></article>;
+}
+
+type TrendSeries = "channels" | "languages" | "intents";
+
+function trendRows(trends: AnalyticsTrends, series: string[], pick: TrendSeries) {
+  return trends.points.map((point) => {
+    const row: Record<string, string | number> = { label: periodLabel(point.date, trends.bucket) };
+    for (const key of series) row[key] = point[pick][key] ?? 0;
+    return row;
+  });
+}
+
+function TrendBars({ trends, series, pick, label, empty }: { trends: AnalyticsTrends; series: string[]; pick: TrendSeries; label: (key: string) => string; empty: string }) {
+  if (!series.length) return <Empty message={empty} />;
+  const rows = trendRows(trends, series, pick);
+  return (
+    <>
+      <div className={styles.chartTall}>
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={rows} margin={{ top: 14, right: 18, bottom: 0, left: 0 }}>
+            <CartesianGrid stroke="var(--color-line)" strokeDasharray="3 3" vertical={false} />
+            <XAxis dataKey="label" axisLine={false} tickLine={false} minTickGap={18} />
+            <YAxis axisLine={false} tickLine={false} width={36} allowDecimals={false} />
+            <Tooltip content={<ChartTooltip />} />
+            {series.map((key, index) => (
+              <Bar key={key} dataKey={key} name={label(key)} stackId="trend" fill={seriesColor(key, index)}
+                radius={index === series.length - 1 ? [6, 6, 0, 0] : [0, 0, 0, 0]} />
+            ))}
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+      <Legend items={series.map((key, index) => ({ label: label(key), value: trends.points.reduce((total, point) => total + (point[pick][key] ?? 0), 0), color: seriesColor(key, index) }))} />
+    </>
+  );
+}
+
+function TrendLines({ trends, series, pick, label, empty }: { trends: AnalyticsTrends; series: string[]; pick: TrendSeries; label: (key: string) => string; empty: string }) {
+  const named = series.filter((key) => key !== "other");
+  if (!named.length) return <Empty message={empty} />;
+  const rows = trendRows(trends, named, pick);
+  return (
+    <>
+      <div className={styles.chartTall}>
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={rows} margin={{ top: 14, right: 18, bottom: 0, left: 0 }}>
+            <CartesianGrid stroke="var(--color-line)" strokeDasharray="3 3" vertical={false} />
+            <XAxis dataKey="label" axisLine={false} tickLine={false} minTickGap={18} />
+            <YAxis axisLine={false} tickLine={false} width={36} allowDecimals={false} />
+            <Tooltip content={<ChartTooltip />} />
+            {named.map((key, index) => (
+              <Line key={key} type="linear" dataKey={key} name={label(key)} stroke={seriesColor(key, index)} strokeWidth={2} dot={false} />
+            ))}
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+      <Legend items={named.map((key, index) => ({ label: label(key), value: trends.points.reduce((total, point) => total + (point[pick][key] ?? 0), 0), color: seriesColor(key, index) }))} />
+    </>
+  );
+}
+
+function seriesColor(key: string, index: number) {
+  return key === "other" ? COLORS.slate : PIE_COLORS[index % (PIE_COLORS.length - 1)];
 }
 
 function CallFunnel({ data }: { data: AnalyticsData }) {
@@ -286,7 +352,6 @@ function ConnectRateChart({ data }: { data: AnalyticsData }) {
           <YAxis domain={[0, 100]} axisLine={false} tickLine={false} width={36} tickFormatter={(value) => `${value}%`} />
           <Tooltip content={<ChartTooltip suffix="%" />} />
           <Area type="monotone" dataKey="rate" stroke={COLORS.blue} fill="url(#connectRate)" strokeWidth={3} />
-          <Line type="monotone" dataKey={() => 70} stroke={COLORS.green} strokeDasharray="5 5" dot={false} />
         </AreaChart>
       </ResponsiveContainer>
     </div>
@@ -375,7 +440,6 @@ function SentimentTrend({ data }: { data: AnalyticsData["sentimentByDay"] }) {
           <YAxis domain={[-1, 1]} axisLine={false} tickLine={false} width={32} />
           <Tooltip content={<ChartTooltip />} />
           <Line type="monotone" dataKey="averageScore" stroke={COLORS.green} strokeWidth={3} dot={false} />
-          <Line type="monotone" dataKey="analysedCalls" stroke={COLORS.slate} strokeWidth={1.5} dot={false} yAxisId={0} opacity={0.25} />
         </LineChart>
       </ResponsiveContainer>
     </div>
@@ -428,7 +492,7 @@ function IntegrationEventsChart({ data }: { data: AnalyticsData }) {
 
 function AgentTable({ agents }: { agents: AnalyticsAgentSummary[] }) {
   if (!agents.length) return <Empty message="No agent calls yet." />;
-  return <div className={styles.table}><table><thead><tr><th>Agent</th><th>Calls</th><th>Connect rate</th><th>Avg duration</th><th>Bookings</th></tr></thead><tbody>{agents.map((agent) => <tr key={agent.agentId}><td><UsersRound size={15} /> {agent.agentName}</td><td>{number(agent.totalCalls)}</td><td>{formatNumber(agent.connectRate, 1)}%</td><td>{formatDuration(agent.avgDurationSeconds)}</td><td>{number(agent.bookingCalls)}</td></tr>)}</tbody></table></div>;
+  return <div className={styles.table}><table><thead><tr><th>Agent</th><th>Calls</th><th>Connect rate</th><th>Avg duration</th><th>Bookings</th><th>WhatsApp</th></tr></thead><tbody>{agents.map((agent) => <tr key={agent.agentId}><td><UsersRound size={15} /> {agent.agentName}</td><td>{number(agent.totalCalls)}</td><td>{formatNumber(agent.connectRate, 1)}%</td><td>{formatDuration(agent.avgDurationSeconds)}</td><td>{number(agent.bookingCalls)}</td><td>{number(agent.conversations ?? 0)}</td></tr>)}</tbody></table></div>;
 }
 
 function OutcomeTotalsChart({ items }: { items: AnalyticsOutcomeByDay[] }) {
@@ -471,11 +535,16 @@ function ChartTooltip({ active, payload, label, suffix = "" }: {
       {payload.map((item) => (
         <span key={`${item.name}-${item.value}`}>
           <i style={{ background: item.color ?? COLORS.blue }} />
-          {humanize(String(item.name ?? item.payload?.name ?? "Value"))}: {number(Number(item.value ?? 0))}{suffix}
+          {tooltipName(String(item.name ?? item.payload?.name ?? "Value"))}:{number(Number(item.value ?? 0))}{suffix}
         </span>
       ))}
     </div>
   );
+}
+
+/** Raw data keys ("noAnswer", "completed") are humanized; names that are already labels ("WhatsApp") are kept. */
+function tooltipName(value: string) {
+  return /^[a-z]/.test(value) ? humanize(value) : value;
 }
 
 function humanize(value: string) {
@@ -490,8 +559,44 @@ function formatNumber(value: number, digits = 0) {
   return new Intl.NumberFormat("en", { maximumFractionDigits: digits, minimumFractionDigits: digits }).format(value);
 }
 
+/** Dates arrive as "YYYY-MM-DD" days in the workspace's timezone: format them as that day, not as UTC midnight. */
 function dayLabel(value: string) {
-  return new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(new Date(value));
+  const [year, month, day] = value.split("-").map(Number);
+  return new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(new Date(year, month - 1, day));
+}
+
+function periodLabel(value: string, bucket: AnalyticsTrends["bucket"]) {
+  if (bucket === "month") {
+    const [year, month] = value.split("-").map(Number);
+    return new Intl.DateTimeFormat("en", { month: "short", year: "numeric" }).format(new Date(year, month - 1, 1));
+  }
+  return bucket === "week" ? `Week of ${dayLabel(value)}` : dayLabel(value);
+}
+
+function periodWord(trends: AnalyticsTrends) {
+  return trends.bucket === "month" ? "Monthly" : trends.bucket === "week" ? "Weekly" : "Daily";
+}
+
+const CHANNEL_LABELS: Record<string, string> = { phone: "Phone", web: "Website", whatsapp: "WhatsApp", other: "Other" };
+
+function channelLabel(value: string) {
+  return CHANNEL_LABELS[value] ?? humanize(value);
+}
+
+const languageNames = typeof Intl.DisplayNames === "function" ? new Intl.DisplayNames(["en"], { type: "language" }) : null;
+
+function languageLabel(value: string) {
+  if (value === "other") return "Other";
+  try {
+    return languageNames?.of(value) ?? value.toUpperCase();
+  } catch {
+    return value.toUpperCase();
+  }
+}
+
+function intentLabel(value: string) {
+  const text = value.replaceAll("_", " ").trim();
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : value;
 }
 
 function sum<T extends object>(items: T[], key: keyof T) {

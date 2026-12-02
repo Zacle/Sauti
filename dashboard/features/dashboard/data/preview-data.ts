@@ -217,6 +217,8 @@ export const previewDashboardData: DashboardData = {
     averageDurationSecondsDelta: { value: 164, previousValue: 155, percentChange: 5.8 },
     bookingCallsDelta: { value: 68, previousValue: 55, percentChange: 23.6 },
     transferredCallsDelta: { value: 21, previousValue: 24, percentChange: -12.5 },
+    conversations: 37,
+    conversationsDelta: { value: 37, previousValue: 30, percentChange: 23.3 },
   },
   daily: [12, 18, 15, 24, 20, 31, 27, 22, 36, 29, 41, 34, 38, 46].map((callCount, index) => ({
     date: new Date(now - (13 - index) * day).toISOString().slice(0, 10),

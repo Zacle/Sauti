@@ -2,6 +2,147 @@
 
 This document lets a new coding agent continue safely from the previous state. Update it after every meaningful change.
 
+### 2026-12-02: FR9 analytics, phase 2 (WhatsApp apart, one light query, custom dates, CSV, one answered rule)
+
+Same branch and worktree as phase 1 (`analytics/trends-over-time`), still uncommitted. One product decision from
+the user: WhatsApp conversations are counted apart from calls.
+
+- **WhatsApp counted apart (the user's decision):**
+  - Call figures cover voice only (phone and website): Calls, connect rate, funnel, outcomes and connect
+    rate over time, average duration, transfers, the after-hours figures, and the agent table's call columns.
+  - The new `conversations` and `conversationsDelta` fields on the summary feed a "WhatsApp conversations"
+    KPI. The agent table has a WhatsApp column (`AgentSummaryEntry.conversations`).
+  - Channels, languages, intents, sentiment, trends and bookings still cover every channel.
+  - The "Total duration" KPI was dropped to keep six KPIs; talk time is in the CSV.
+- **One light read per request:**
+  - `AnalyticsService` now reads `CallFact` (13 columns, plus a `booked` flag from an `exists` subquery on
+    `Booking`) with one JPQL query. It no longer loads `Call` entities with their transcripts and
+    conversation JSON.
+  - New `GET /analytics/overview` returns everything the page shows (`AnalyticsOverviewResponse`, including
+    the `from`/`to` the server used). The page makes 1 request instead of 11.
+  - Overview reads the facts twice: the range (every agent, filtered in Java for the agent filter) and the
+    previous period. Integration events and turn stats keep their own small queries.
+  - The old endpoints remain and share the same code. The home page still uses `/analytics/summary` and
+    `/analytics/daily`, which are now voice only.
+- **Ranges:**
+  - At most 366 days (`MAX_RANGE_DAYS`); a longer `from` is moved forward.
+  - Buckets are days up to 31 days, weeks (Monday) up to 180, then calendar months. The first bucket is
+    clipped to the range.
+  - The dashboard adds a "Pick dates" calendar (the shared `DateRangePicker`) beside the 7/30/90 tabs.
+    `customAnalyticsRange` covers whole days, stops at now, swaps reversed days and caps at 366 days.
+- **CSV export:** `GET /analytics/export?from&to&agentId` returns `sauti-analytics.csv`.
+  - One row per day, week or month, with columns `period_start, calls, phone_calls, website_calls,
+    whatsapp_conversations, answered_calls, missed_calls, bookings, transfers, talk_time_seconds`.
+  - Every cell is a date or a number, so nothing can be read as a spreadsheet formula.
+  - The "Export CSV" button sits next to Refresh. It is unavailable in preview mode and says so.
+- **One answered/missed rule:**
+  - New `call/CallOutcomes`: missed is `failed`, `busy`, `no_answer`, `canceled` or `unanswered`. Answered is
+    any other ended outcome; `active` is neither.
+  - The Calls page's answered/missed filters and its answered count (`CallSearch.answered`, `CallQueryService`)
+    use it. Before, `booking_made`, `voicemail` and the WhatsApp outcomes showed as "missed". The preview
+    sample search mirrors the rule.
+  - The Agents page booking rate (`CallRepository.agentOutcomeStats`) now counts calls with a linked booking
+    too.
+- **Files:**
+  - Backend: `analytics/AnalyticsService.java`, `AnalyticsDtos.java`, new `analytics/CallFact.java`,
+    `api/AnalyticsController.java`, new `call/CallOutcomes.java`, `call/CallSearch.java`,
+    `call/CallQueryService.java` and `call/CallRepository.java`.
+  - Dashboard: `features/analytics/presentation/AnalyticsPage.tsx`, `features/analytics/domain/date-ranges.ts`
+    (plus a new `.test.ts`, added to `test:lib`), `lib/api/analytics.ts`, `types/api.ts`,
+    `lib/preview/fixtures.ts` and `features/dashboard/data/preview-data.ts`.
+- **Tests:**
+  - `AnalyticsApiTest`: voice versus conversations, overview, the CSV rows, the agent booking rate, and
+    month buckets with the one-year cap.
+  - New `CallOutcomesTest`.
+  - New `date-ranges.test.ts`.
+- **Verification:**
+  - `./gradlew :backend:test`, `npm run typecheck`, `npm run lint` and `npm run test:lib` all pass.
+  - Checked in the preview on port 8091: KPIs, the WhatsApp column, the custom range, and the export message.
+- **Not verified:**
+  - The `exists` subquery in a constructor expression on Postgres. It passed on H2; Hibernate 6 supports it.
+  - A real CSV download, since preview mode has no backend.
+- **Left for FR9 (later):**
+  - Daily rollups if a workspace's calls in a range grow past tens of thousands.
+  - Comparing two custom periods.
+  - The Agents page stats still include test calls and are all-time.
+
+### 2026-12-02: FR9 analytics, phase 1 (real customer calls, true channels, workspace days, trends over time)
+
+Branch `analytics/trends-over-time`, cut from `main` after PR #16, in the worktree
+`.claude/worktrees/fr9-analytics`. Not committed. No product decisions were needed. FR9: call volume, outcomes,
+languages, channels and top intents over time.
+
+- **What was wrong before:**
+  - Console test calls (`direction = test`) were counted in every figure: KPIs, funnel, languages, intents,
+    the agent table, and the home page's KPIs (they come from `/analytics/summary`).
+  - "Channel breakdown" grouped calls by `direction`, so it showed "Inbound", "Test" and "Whatsapp", not the
+    "Voice, web, WhatsApp" its label promised.
+  - Days were grouped in UTC. A call at 00:30 in Nairobi landed on the previous day. Charts also parsed
+    `YYYY-MM-DD` as UTC midnight, so users west of UTC saw labels one day early.
+  - "Bookings" counted only `booking_made`, which only the WhatsApp orchestrator sets. Bookings made on
+    phone calls through managed tools (outcome `completed`) were missed.
+  - `unanswered` calls (turned away before anyone spoke) counted as connected and completed.
+  - Total and average duration included WhatsApp conversations, which can stay open for a day.
+  - Languages and intents were totals only. FR9 asks for them over time.
+  - The Latency tab showed STT/LLM/TTS averages over all time, ignoring the range and agent filter. Live
+    phone calls run on Telnyx-managed assistants and record no such turns, so the tab was mostly zeros.
+  - The connect-rate chart had an unexplained dashed 70% line. The connect-rate KPI showed the percent
+    change of a percentage. The agent table said "Sortable" but could not be sorted. The sentiment chart
+    drew the call count on the score's axis, which flattened the score. "Integration events" claimed
+    "SMS, WhatsApp, CRM, M-Pesa".
+- **Backend** (`analytics/AnalyticsService`):
+  - All figures leave out test calls, including integration events and the average turn and latency
+    figures.
+  - Channels are `phone` (inbound and outbound), `web` (the website widget) and `whatsapp`
+    (`AnalyticsService.channel`).
+  - Days follow the workspace timezone (`Tenant.timezone`, UTC fallback). This applies to
+    outcomes-, connect-rate- and sentiment-by-day, `/daily`, and the new trends.
+  - A booking is a call with `booking_made` or a linked `Booking` row (JPQL on `Booking.call`).
+  - Missed means `failed`, `busy`, `no_answer`, `canceled` or `unanswered`. `unanswered` is shown as "no
+    answer", and `canceled` as failed.
+  - Durations count voice calls only.
+  - Turn and latency averages are scoped to the range and agent.
+  - New `GET /analytics/trends?from&to&agentId` returns `TrendsResponse`:
+    - per-period totals by channel, language and intent;
+    - `bucket` is "day" up to 31 days and "week" (weeks start on Monday, the first one clipped to the
+      range) beyond that;
+    - the language and intent series are the top 5 plus "other".
+- **Dashboard** (`features/analytics`):
+  - New cards: "Calls by channel" (stacked by day or week), "Languages over time" and "Top intents over
+    time" (lines for the top five).
+  - Languages show full names (Intl.DisplayNames). Channels read Phone, Website and WhatsApp.
+  - The Latency tab is removed (the API fields remain).
+  - The 70% line is removed. The connect-rate change is shown in points.
+  - The duplicate channel-totals card is dropped, since the channel chart's legend has the totals.
+  - The sentiment chart is fixed, and the tooltip no longer splits "WhatsApp".
+  - The header says test calls are not counted.
+  - Ranges are whole days, today included.
+  - Preview fixtures have a trends sample and a WhatsApp channel.
+- **Files:**
+  - `backend/.../analytics/AnalyticsService.java`, `AnalyticsDtos.java`, `api/AnalyticsController.java`,
+    and new `backend/src/test/.../analytics/AnalyticsApiTest.java`;
+  - `dashboard/features/analytics/presentation/AnalyticsPage.tsx`, `features/analytics/domain/date-ranges.ts`,
+    `lib/api/analytics.ts`, `types/api.ts` and `lib/preview/fixtures.ts`.
+- **Tests:** `AnalyticsApiTest`
+  - Nairobi day grouping, test calls left out, phone, web and WhatsApp channels, a booking on a "completed"
+    call, unanswered as missed, and voice-only duration.
+  - Weekly buckets and the top-5-plus-other series.
+  - Workspace isolation.
+- **Verification:**
+  - `./gradlew :backend:test` passes. `npm run typecheck` and `npm run lint` pass.
+  - The page was checked in the preview with sample data, on port 8091 from the worktree.
+- **Merge note:** FR8's handoff entries are on `automation/post-call-delivery`, so the top of this file will
+  conflict when both land. Keep both.
+- **Left for FR9 phase 2:**
+  - The analytics endpoints load every call in the range into memory, 11 requests per page view. Fine for
+    pilots; later this should be SQL aggregates or daily rollups.
+  - WhatsApp conversations count in the call totals and connect rate. Showing them as "conversations"
+    beside calls needs the user's call.
+  - Choosing a custom date range and exporting as CSV.
+  - The Agents page `booking rate` (`CallRepository` agent stats) still counts only `booking_made`.
+  - The Calls page "answered" filter (`CallSearch.ANSWERED`) leaves out `booking_made`, `conversation_closed`
+    and `conversation_expired`.
+
 ### 2026-11-27: FR7 WhatsApp channel, phase 4 (long threads, names everywhere, thread scrolling fix)
 
 Branch `whatsapp/thread-paging-names`, stacked on `whatsapp/inbox-live-names` (PR #14). No product decisions.
