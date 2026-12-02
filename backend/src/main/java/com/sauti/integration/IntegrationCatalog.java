@@ -17,7 +17,8 @@ public class IntegrationCatalog {
                     "Send caller-approved SMS from the agent's messaging-enabled Telnyx number. Real calls reuse caller ID; browser tests request a destination.", true, false, false,
                     List.of(), List.of()),
             new Entry("custom_webhook", "Custom webhook", "Developer tools",
-                    "Call your HTTPS endpoint during calls or after analysis.", true, true, true,
+                    "Send this agent's call results to your HTTPS endpoint, with the authentication you choose. "
+                            + "For every event from all agents, use the workspace webhook in Settings.", true, true, true,
                     List.of("webhookUrl", "authType"), List.of("authToken", "apiKey", "hmacSecret")),
             new Entry("whatsapp", "WhatsApp", "Messaging",
                     "Send an approved, field-mapped booking template only in the customer's current WhatsApp conversation.", true, false, true,

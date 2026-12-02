@@ -151,8 +151,16 @@ public class IntegrationController {
     }
 
     @GetMapping("/integration-deliveries")
-    List<DeliveryResponse> deliveries(@AuthenticationPrincipal AuthenticatedUser user) {
-        return service.listDeliveries(user.tenantId());
+    List<DeliveryResponse> deliveries(@AuthenticationPrincipal AuthenticatedUser user,
+                                      @RequestParam(required = false) UUID callId) {
+        return callId == null
+                ? service.listDeliveries(user.tenantId())
+                : service.listDeliveriesForCall(user.tenantId(), callId);
+    }
+
+    @PostMapping("/integration-deliveries/{id}/retry")
+    DeliveryResponse retryDelivery(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID id) {
+        return service.retryDelivery(user.tenantId(), id);
     }
 
     @GetMapping("/integrations/whatsapp/embedded-signup/config")

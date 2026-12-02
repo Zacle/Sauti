@@ -2,6 +2,133 @@
 
 This document lets a new coding agent continue safely from the previous state. Update it after every meaningful change.
 
+### 2026-12-02: FR8 post-call automation, phase 2 (failure alerts, test calls, per-call deliveries, webhook labels)
+
+Same branch `automation/post-call-delivery`, on top of phase 1. Not committed. Product decisions from the user:
+- A delivery that stops for good is reported by a bell notification and an email, at most once per tool per
+  day.
+- Browser test calls don't write to HubSpot, Salesforce or Google Sheets.
+- Both webhook systems stay, with clear labels.
+
+- **Failure alerts:**
+  - New `IntegrationFailureAlert` (migration `V90__integration_failure_alerts.sql`) is unique per
+    workspace, tool and UTC day.
+  - When a delivery ends `failed` (a permanent refusal, or the 5th attempt),
+    `PostCallIntegrationService.deliverIsolated` calls `IntegrationFailureAlertService.deliveryFailed`.
+    This runs in its own transaction, after the failure is saved, and any error there is logged, never
+    rethrown.
+  - The first failure of the day for that tool saves the alert and a bell notification
+    (`WorkspaceNotificationService.integrationDeliveryFailed`, type `integration.delivery_failed`, linking
+    to `/dashboard/integrations`). Later failures that day are listed on the page only.
+  - `IntegrationFailureAlertService.sendDue` (every 15 s) emails the workspace's owner address
+    (`email/integration-failed.html`: tool, reason, workspace, date, buttons to Integrations and to the
+    call). It retries up to 8 times.
+  - The bell shows these with an unplug icon, marked as needing action.
+- **Test calls:** a delivery for a call whose direction is `test` is marked `skipped` ("Test call: not
+  written to HubSpot") for `hubspot`, `salesforce` and `google_sheets`
+  (`TEST_CALL_SKIPPED_PROVIDERS`). Email, Slack and the custom webhook still go out, marked as a test as
+  before.
+- **Deliveries on the call's page:** `GET /integration-deliveries?callId=` (tenant-scoped, oldest first).
+  The call drawer has a "Sent after the call" block (`features/integrations/presentation/CallDeliveries.tsx`)
+  with each tool's state and "Send again" for failed ones. The block is hidden when nothing was set up.
+- **Webhook labels:**
+  - Settings > Developer is now titled "Workspace webhook". It lists its events (`call.completed`,
+    `call.analysed`, `booking.created`, `booking.cancelled`), says they're signed with the secret, and
+    links to the Custom webhook integration.
+  - The Custom webhook catalog entry says it sends this agent's call results with its own
+    authentication, and points to the workspace webhook for everything else.
+- **CRM without a caller number:** HubSpot and Salesforce no longer search for, or save, the "—"
+  placeholder. With no known number they create the contact without a phone. The Salesforce query also
+  escapes backslashes.
+- **Tests:**
+  - New `PostCallFailureAlertTest` covers:
+    - the first failure of the day alerts, by bell and queued email
+    - a second failure the same day stays quiet
+    - a delivery still retrying is not reported
+    - the email is retried until it goes out
+    - the email renders the tool, the reason and both links
+  - `PostCallDeliveryOutcomeTest` adds:
+    - an alert when a delivery stops, but not on a retry
+    - test calls skip CRMs and Sheets
+    - test calls still reach the webhook with `"test":true`
+  - The local test servers now read the request body before answering. Without that, the connection
+    sometimes reset, and 401/503 tests intermittently saw a network error.
+- **Verification:**
+  - `./gradlew :backend:test` passed.
+  - `npm run typecheck` and `npm run lint` passed.
+  - Preview checks: the call drawer shows "Sent after the call" (sent, retrying, failed with Send again),
+    the bell shows the HubSpot failure, and the Settings wording is in place.
+- **Deploy note:** V90 only adds a table. Failures from before the deploy raise no alerts.
+- **Not verified:** real email delivery of the new template through Resend; real HubSpot or Salesforce
+  without a caller number.
+- **Still open for FR8:**
+  - The unreachable `whatsapp` branch in `PostCallIntegrationService.deliver` is still there. Removing it
+    means rewiring the constructor (template mapper, metering, billing access).
+  - Alerts go to the workspace's owner address only, not to other admins.
+
+### 2026-12-02: FR8 post-call automation, phase 1 (webhook auth, honest retries, Salesforce check, deliveries list)
+
+Branch `automation/post-call-delivery`, cut from `main` after PR #16. Not committed. No product decisions.
+FR8: after a call, push the results to external systems (email, Slack, a custom webhook, Google Sheets,
+HubSpot, Salesforce) reliably, with retries. The pipeline is `PostCallIntegrationService`:
+`post_call_jobs` (wait for the transcript and summary, at most 12 minutes) feed `integration_deliveries`,
+one per enabled post-call binding, each sent in its own transaction with back-off.
+
+- **Custom webhook auth after calls (bug):** the post-call webhook ignored the authentication set on the
+  connection, so a bearer, API-key or HMAC endpoint got an unauthenticated request, and "signed events" was
+  untrue there. New `CustomWebhookAuth` builds the headers for both during-call and post-call requests. The
+  HMAC covers the exact bytes sent. `hmac_sha256` is accepted as an alias. A missing secret now fails with
+  a plain message, where before it sent `Bearer null`.
+- **Retries that can help, and only those:** new `PermanentDeliveryFailure`. A 4xx answer (except 408, 425
+  and 429), a missing setting, an unsupported Sheets column, or a removed or disconnected integration now
+  marks the delivery `failed` after one attempt (`IntegrationDelivery.failedPermanently`). Before, each of
+  these was retried 5 times over about 30 minutes. 5xx answers, time-outs and network errors still retry
+  (`MAX_ATTEMPTS = 5`).
+- **Salesforce partial failures (bug):** a composite request answers 200 even when a step inside it failed,
+  so a contact saved without its call note (or neither) was recorded as delivered.
+  `requireCompositeSuccess` checks each step and reports the real cause (skipping `PROCESSING_HALTED`).
+  `allOrNone` is now true, so a retry starts clean.
+- **Send again:** `POST /api/v1/integration-deliveries/{id}/retry` (tenant-scoped, failed deliveries
+  only) gives a fresh set of attempts (`IntegrationDelivery.requeue`). `GET /integration-deliveries` now
+  returns the newest 50 (it was unbounded). `DeliveryResponse` adds `maxAttempts`, `nextAttemptAt` and
+  `updatedAt`.
+- **Call links in post-call messages (bug):** email, Slack and the CRM note linked to `/calls?callId=`, but
+  the Calls page reads `?call=`, so the link opened the list, not the call. The backend now writes `?call=`,
+  and the Calls page accepts both, so links already sent work.
+- **Dashboard:**
+  - Integration cards no longer say "Last run failed" for a send that is still pending or being retried.
+    `features/integrations/domain/delivery-status.ts` describes each state: sent, sending, retrying
+    (attempt n of 5, next try), failed, skipped.
+  - New "After-call deliveries" section on Integrations (`presentation/RecentDeliveries.tsx`): the newest
+    deliveries with state, reason, call link, a "Needs attention" view, and "Send again" on failed ones.
+    Preview fixtures include sent, retrying and failed examples, and the retry handler.
+- **Files:** `integration/{CustomWebhookAuth,PermanentDeliveryFailure}.java` (new),
+  `PostCallIntegrationService`, `IntegrationDelivery`, `IntegrationService`, `IntegrationRepositories`,
+  `DuringCallIntegrationFulfillment`, `api/IntegrationController`; dashboard `lib/api/integrations.ts`,
+  `IntegrationsPage.tsx`, `CallsPage.tsx`, `lib/preview/fixtures.ts`, plus the two new feature files.
+- **Tests:** `PostCallDeliveryOutcomeTest` (14), covering:
+  - auth headers and the HMAC signature checked against a local HTTP server
+  - 401 stops after one attempt, while 503 retries
+  - a disconnected integration fails with a plain message
+  - Salesforce composite results
+  - workspace-scoped retry
+  - the requeue rules
+- **Verification:**
+  - `./gradlew :backend:test` passed.
+  - `npm run typecheck` and `npm run lint` passed.
+  - Preview checks: the section renders with sent, retrying and failed rows, "Send again" moves a row to
+    Sending, and `/calls?callId=` opens the call.
+- **Not verified:** real HubSpot and Salesforce accounts; a real receiver checking the HMAC.
+- **Left for FR8 phase 2 (several need a product call):**
+  - Tell someone when a delivery finally fails (who, and how: email, the bell, or both).
+  - Show deliveries on the call's own page.
+  - Choose whether test (browser) calls should reach real CRMs and Sheets. Today they do, marked "[TEST]"
+    only in email and Slack.
+  - Merge the two webhook systems: the workspace-level `webhook` module (signed with the workspace secret,
+    `call.completed`/`call.analysed`/`booking.*`) and the per-agent custom-webhook integration.
+  - HubSpot: when no caller phone is known, it searches for and saves the placeholder "—".
+  - Remove the unreachable `whatsapp` branch in `deliver` (WhatsApp is not a post-call provider).
+
 ### 2026-11-27: FR7 WhatsApp channel, phase 4 (long threads, names everywhere, thread scrolling fix)
 
 Branch `whatsapp/thread-paging-names`, stacked on `whatsapp/inbox-live-names` (PR #14). No product decisions.

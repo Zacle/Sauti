@@ -27,6 +27,7 @@ import {
 import { listAgents } from "@/lib/api/agents";
 import Link from "next/link";
 import { getCall, getCallRecording, listCallActions, listCallTurns, searchCalls } from "@/lib/api/calls";
+import { CallDeliveries } from "@/features/integrations/presentation/CallDeliveries";
 import type { Agent, Call, CallBookingSummary, CallSearchResponse, CallToolAction, CallTurn } from "@/types/api";
 import { Button } from "@/components/ui/button";
 import { Alert, Input } from "@/components/ui/field";
@@ -56,8 +57,10 @@ export function CallsPage() {
 
   useEffect(() => {
     listAgents().then(setAgents).catch(() => undefined);
-    // A link from a booking opens its call: /calls?call=<id>.
-    const linked = new URLSearchParams(window.location.search).get("call");
+    // A link from a booking or a post-call email, Slack post or CRM note opens its call:
+    // /calls?call=<id>. Older post-call messages used ?callId=, which still works.
+    const params = new URLSearchParams(window.location.search);
+    const linked = params.get("call") ?? params.get("callId");
     if (linked) {
       getCall(linked)
         .then((call) => void openDetails(call))
@@ -365,6 +368,8 @@ export function CallsPage() {
               <p className="m-0 mb-3 flex items-center gap-2 text-xs font-medium text-fg-muted"><ListChecks className="size-3.5" /> Actions</p>
               <ActionList actions={actions[selectedCall.id]} callActive={selectedCall.outcome === "active"} />
             </section>
+
+            <CallDeliveries callId={selectedCall.id} />
 
             <section>
               <p className="m-0 mb-3 flex items-center gap-2 text-xs font-medium text-fg-muted"><FileText className="size-3.5" /> Transcript</p>

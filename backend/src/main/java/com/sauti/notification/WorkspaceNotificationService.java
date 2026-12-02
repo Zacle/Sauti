@@ -100,6 +100,33 @@ public class WorkspaceNotificationService {
                 alertId, json(payload)));
     }
 
+    /**
+     * An after-call delivery to {@code providerName} stopped for good. Sent at most once per tool per day;
+     * the Integrations page lists every failure and can send each one again. Saved in the caller's
+     * transaction.
+     */
+    @Transactional
+    public WorkspaceNotification integrationDeliveryFailed(Tenant tenant, UUID alertId, String provider,
+                                                           String providerName, UUID callId, String reason) {
+        var detail = reason == null || reason.isBlank() ? ""
+                : " (" + shorten(reason, 240).replaceFirst("[.\\s]+$", "") + ")";
+        var message = "A call's results couldn't be sent to " + providerName + detail
+                + ". Fix the cause, then use Send again under After-call deliveries.";
+        var payload = new LinkedHashMap<String, Object>();
+        payload.put("provider", provider);
+        payload.put("providerName", providerName);
+        payload.put("callId", callId == null ? null : callId.toString());
+        if (reason != null) payload.put("reason", shorten(reason, 500));
+        return repository.save(new WorkspaceNotification(tenant, "integration.delivery_failed",
+                "Couldn't send to " + providerName, shorten(message, 1000), "/dashboard/integrations",
+                "integration", alertId, json(payload)));
+    }
+
+    private static String shorten(String value, int max) {
+        var trimmed = value.trim();
+        return trimmed.length() <= max ? trimmed : trimmed.substring(0, max - 1) + "…";
+    }
+
     @Transactional(readOnly = true)
     public NotificationListResponse list(UUID tenantId) {
         return new NotificationListResponse(

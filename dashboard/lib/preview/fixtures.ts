@@ -384,7 +384,7 @@ const routes: Record<string, unknown> = {
     ["email", "Email", "Notifications", "Email the team a summary when a booking comes in.", false, true],
     ["slack", "Slack", "Notifications", "Post new bookings and missed calls to a channel.", false, true],
     ["mpesa", "M-Pesa", "Payments", "Request a deposit by STK push during the call.", true, false],
-    ["custom_webhook", "Webhook", "Developer", "Send a signed JSON event to your own endpoint after each call.", false, true],
+    ["custom_webhook", "Webhook", "Developer", "Send this agent's call results to your HTTPS endpoint, with the authentication you choose. For every event from all agents, use the workspace webhook in Settings.", false, true],
   ].map(([provider, name, category, description, duringCall, postCall]) => ({
     provider, name, category, description, duringCall, postCall, requiresConnection: !["telnyx_sms", "email"].includes(provider as string),
     configurationFields: provider === "custom_webhook" ? ["webhookUrl", "authType"] : [],
@@ -394,6 +394,15 @@ const routes: Record<string, unknown> = {
   "GET /integrations/connections": [
     { id: "conn-cal", provider: "google_calendar", displayName: "Clinic calendar", status: "connected", credentialConfigured: true, configuration: {}, externalAccountId: "reception@brightsmile.example", lastTestedAt: iso(now - 3 * DAY), lastError: null, createdAt: iso(now - 60 * DAY) },
     { id: "conn-wa", provider: "whatsapp", displayName: "WhatsApp Business", status: "connected", credentialConfigured: true, configuration: {}, externalAccountId: "+254 20 765 4321", lastTestedAt: iso(now - 8 * DAY), lastError: null, createdAt: iso(now - 40 * DAY) },
+  ],
+  "GET /integration-deliveries": [
+    { id: "dl-1", callId: "call-1001", provider: "google_sheets", status: "delivered", attempts: 1, responseCode: 200, lastError: null, deliveredAt: iso(now - 12 * 60_000), createdAt: iso(now - 12 * 60_000), maxAttempts: 5, nextAttemptAt: null, updatedAt: iso(now - 12 * 60_000) },
+    { id: "dl-2", callId: "call-1001", provider: "slack", status: "retrying", attempts: 2, responseCode: 503, lastError: "Provider returned HTTP 503", deliveredAt: null, createdAt: iso(now - 12 * 60_000), maxAttempts: 5, nextAttemptAt: iso(now + 4 * 60_000), updatedAt: iso(now - 12 * 60_000) },
+    { id: "dl-3", callId: "call-1002", provider: "hubspot", status: "failed", attempts: 1, responseCode: 401, lastError: "Provider returned HTTP 401: Authentication credentials not found. Reconnect HubSpot.", deliveredAt: null, createdAt: iso(now - 3_600_000), maxAttempts: 5, nextAttemptAt: null, updatedAt: iso(now - 3_600_000) },
+    { id: "dl-4", callId: "call-1002", provider: "email", status: "delivered", attempts: 1, responseCode: 202, lastError: null, deliveredAt: iso(now - 3_600_000), createdAt: iso(now - 3_600_000), maxAttempts: 5, nextAttemptAt: null, updatedAt: iso(now - 3_600_000) },
+    { id: "dl-5", callId: "call-1003", provider: "custom_webhook", status: "delivered", attempts: 2, responseCode: 204, lastError: null, deliveredAt: iso(now - 5 * 3_600_000), createdAt: iso(now - 5 * 3_600_000), maxAttempts: 5, nextAttemptAt: null, updatedAt: iso(now - 5 * 3_600_000) },
+    { id: "dl-7", callId: "call-1004", provider: "hubspot", status: "skipped", attempts: 1, responseCode: null, lastError: "Test call: not written to HubSpot", deliveredAt: null, createdAt: iso(now - 26 * 3_600_000), maxAttempts: 5, nextAttemptAt: null, updatedAt: iso(now - 26 * 3_600_000) },
+    { id: "dl-6", callId: "call-1003", provider: "google_sheets", status: "delivered", attempts: 1, responseCode: 200, lastError: null, deliveredAt: iso(now - 5 * 3_600_000), createdAt: iso(now - 5 * 3_600_000), maxAttempts: 5, nextAttemptAt: null, updatedAt: iso(now - 5 * 3_600_000) },
   ],
   "GET /voices": {
     enabledProviders: ["telnyx"],
@@ -414,8 +423,9 @@ const routes: Record<string, unknown> = {
   "GET /tenant/privacy-retention": { conversationRetentionDays: 90, recordingRetentionDays: 30, recordingEnabledForAnyAgent: false, policyVersion: "2026-09" },
   "GET /tenant/webhook": { webhookUrl: null, secretConfigured: false },
   "GET /notifications": {
-    unreadCount: 3,
+    unreadCount: 4,
     notifications: [
+      { id: "n-int", type: "integration.delivery_failed", title: "Couldn't send to HubSpot", message: "A call's results couldn't be sent to HubSpot (Provider returned HTTP 401: Authentication credentials not found). Fix the cause, then use Send again under After-call deliveries.", href: "/dashboard/integrations", resourceType: "integration", resourceId: "alert-int-1", payload: { provider: "hubspot", providerName: "HubSpot", callId: "call-1002" }, createdAt: iso(now - 58 * 60_000), readAt: null },
       { id: "n0", type: "billing.minutes_warning", title: "80% of your call minutes used", message: "600 of 750 minutes used. New AI calls pause when they run out; minutes renew on 5 Dec 2026.", href: "/billing", resourceType: "billing", resourceId: "alert-1", payload: { thresholdPercent: 80 }, createdAt: iso(now - 15 * 60_000), readAt: null },
       { id: "n1", type: "booking.confirmed", title: "New booking", message: "Amani Kariuki booked a dental cleaning for Thursday 9:00.", href: "/bookings", resourceType: "booking", resourceId: "booking-6", payload: {}, createdAt: iso(now - 40 * 60_000), readAt: null },
       { id: "n2", type: "booking.follow_up_required", title: "Calendar sync failed", message: "BSD-2050 couldn't be written to Google Calendar.", href: "/bookings", resourceType: "booking", resourceId: "booking-10", payload: {}, createdAt: iso(now - 3 * 3_600_000), readAt: null },
@@ -559,6 +569,11 @@ function withoutQuery(path: string) {
 export function previewResponse(path: string, method = "GET", body?: BodyInit | null): unknown {
   const clean = withoutQuery(path);
   const verb = method.toUpperCase();
+  if (clean === "/integration-deliveries" && verb === "GET") {
+    const callId = new URLSearchParams(path.split("?")[1] ?? "").get("callId");
+    const all = structuredClone(routes["GET /integration-deliveries"]) as Array<{ callId: string }>;
+    return callId ? all.filter((item) => item.callId === callId).reverse() : all;
+  }
   const exact = routes[`${verb} ${clean}`];
   if (exact !== undefined) return structuredClone(exact);
 
@@ -588,6 +603,12 @@ export function previewResponse(path: string, method = "GET", body?: BodyInit | 
 
   const readiness = clean.match(/^\/agents\/([^/]+)\/readiness$/);
   if (readiness && verb === "GET") return (routes["GET /agents/readiness"] as Array<{ agentId: string }>).find((item) => item.agentId === readiness[1]) ?? null;
+
+  const retryDelivery = clean.match(/^\/integration-deliveries\/([^/]+)\/retry$/);
+  if (retryDelivery && verb === "POST") {
+    const found = (routes["GET /integration-deliveries"] as Array<Record<string, unknown>>).find((item) => item.id === retryDelivery[1]);
+    return found ? { ...found, status: "pending", attempts: 0, responseCode: null, lastError: null, nextAttemptAt: iso(Date.now()) } : null;
+  }
 
   if (/^\/agents\/[^/]+\/integrations$/.test(clean) && verb === "GET") {
     const binding = (provider: string, name: string, connectionStatus: string, connectionId: string | null) => ({

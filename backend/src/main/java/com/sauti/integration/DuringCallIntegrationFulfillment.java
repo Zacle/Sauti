@@ -24,8 +24,6 @@ import java.time.format.DateTimeFormatter;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -252,17 +250,7 @@ public class DuringCallIntegrationFulfillment implements ToolFulfillment {
         var builder = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(20))
                 .header("Content-Type", "application/json")
                 .header("X-Sauti-Call-Id", call.getId().toString());
-        var authType = string(runtime.configuration().get("authType"));
-        if ("bearer".equals(authType)) {
-            builder.header("Authorization", "Bearer " + runtime.credentials().get("authToken"));
-        } else if ("api_key".equals(authType)) {
-            builder.header("X-API-Key", string(runtime.credentials().get("apiKey")));
-        } else if ("hmac".equals(authType)) {
-            var mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(string(runtime.credentials().get("hmacSecret"))
-                    .getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
-            builder.header("X-Sauti-Signature", "sha256=" + Base64.getEncoder().encodeToString(mac.doFinal(bytes)));
-        }
+        CustomWebhookAuth.headers(runtime.configuration(), runtime.credentials(), bytes).forEach(builder::header);
         var response = send(builder.POST(HttpRequest.BodyPublishers.ofByteArray(bytes)).build());
         var responseBody = objectMapper.readTree(response.body());
         return LlmToolResult.success(toolCall, Map.of("status", response.statusCode(), "body", responseBody));
