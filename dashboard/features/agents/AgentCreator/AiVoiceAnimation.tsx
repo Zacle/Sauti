@@ -26,8 +26,9 @@ const SPILL = 1.22;
 type Weights = Record<VoiceAnimationActivity, number>;
 const ACTIVITIES: VoiceAnimationActivity[] = ["calm", "listening", "thinking", "speaking"];
 
-function readAccent(fallback: string) {
-  return getComputedStyle(document.documentElement).getPropertyValue("--color-signal").trim() || fallback;
+/** Reads the accent where the orb sits, so a themed area (e.g. a console preview) gets its own colour. */
+function readAccent(element: Element, fallback: string) {
+  return getComputedStyle(element).getPropertyValue("--color-signal").trim() || fallback;
 }
 
 /** Syllable-like envelope: bursts with short gaps, never perfectly periodic. */
@@ -114,7 +115,7 @@ export function AiVoiceAnimation({ activity, size = BASE }: Props) {
 
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
     const weights: Weights = { calm: 1, listening: 0, thinking: 0, speaking: 0 };
-    let accent = readAccent("#2d6a55");
+    let accent = readAccent(canvas, "#2d6a55");
     let accentReadAt = 0;
     let frame = 0;
     let last = 0;
@@ -138,7 +139,7 @@ export function AiVoiceAnimation({ activity, size = BASE }: Props) {
 
       if (now - accentReadAt > 500) {
         accentReadAt = now;
-        accent = readAccent(accent);
+        accent = readAccent(canvas, accent);
       }
       context.fillStyle = accent;
       const t = (now / 1000) * (reduced.matches ? 0.25 : 1);
