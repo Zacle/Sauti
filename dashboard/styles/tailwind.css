@@ -90,6 +90,22 @@
   [class*="line-draw"] { animation: none !important; }
 }
 
+/* Guided cursor in the public solution walkthroughs. */
+@keyframes guided-click {
+  0%, 35% { opacity: 0; transform: translate(-150px, -90px); }
+  48% { opacity: 1; transform: translate(-150px, -90px); }
+  76%, 82% { opacity: 1; transform: translate(0, 0) scale(1); }
+  86% { opacity: 1; transform: translate(0, 0) scale(0.8); }
+  91% { opacity: 1; transform: translate(0, 0) scale(1); }
+  100% { opacity: 0; transform: translate(0, 0); }
+}
+
+@keyframes click-ring {
+  0%, 82% { opacity: 0; transform: scale(0.3); }
+  85% { opacity: 0.9; transform: scale(0.4); }
+  98%, 100% { opacity: 0; transform: scale(2); }
+}
+
 @keyframes voice-eq {
   0%, 100% { transform: scaleY(0.3); }
   50% { transform: scaleY(1); }
@@ -110,7 +126,9 @@
  * `console-light` or `console-dark` plus `data-accent` on <html>, so portaled
  * overlays (dialogs, menus, toasts) match the page.
  */
-html.console-light {
+/* .console-preview: the light console look inside marketing product previews. */
+html.console-light,
+.console-preview {
   --color-canvas: #f7f6f3;
   --color-surface: #ffffff;
   --color-surface-2: #f2f1ed;
@@ -173,7 +191,8 @@ html.console-dark {
 }
 
 html.console-light,
-html.console-dark {
+html.console-dark,
+.console-preview {
   --radius-card: 10px;
   --radius-control: 7px;
   --radius-button: 7px;
@@ -226,7 +245,7 @@ html.console-switching * {
   /* Console: neutral button reset. Zero specificity, so components, utilities
      and older hand-written CSS all win; a bare <button> never falls back to
      the browser’s native bevelled look. */
-  :where(html.console-light, html.console-dark) :where(button) {
+  :where(html.console-light, html.console-dark, .console-preview) :where(button) {
     font: inherit;
     letter-spacing: inherit;
     color: inherit;
@@ -236,12 +255,12 @@ html.console-switching * {
     cursor: pointer;
   }
 
-  :where(html.console-light, html.console-dark) :where(input, textarea, select) {
+  :where(html.console-light, html.console-dark, .console-preview) :where(input, textarea, select) {
     font: inherit;
     letter-spacing: inherit;
   }
 
-  :where(html.console-light, html.console-dark) :where(button:disabled) {
+  :where(html.console-light, html.console-dark, .console-preview) :where(button:disabled) {
     cursor: not-allowed;
   }
 
